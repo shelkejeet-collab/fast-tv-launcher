@@ -5,7 +5,7 @@ import android.content.SharedPreferences
 
 object Prefs {
     private const val NAME = "fast_tv_launcher_prefs"
-    const val DEFAULT_M3U_URL = "https://iptv-org.github.io/iptv/countries/in.m3u"
+    const val DEFAULT_M3U_URL = "https://raw.githubusercontent.com/shelkejeet-collab/fast-tv-launcher/main/my_channels.m3u"
 
     const val MODE_FILL = 0
     const val MODE_FIT = 1
@@ -29,13 +29,15 @@ object Prefs {
     fun getFilterLang(ctx: Context): String = sp(ctx).getString("filter_lang", "Marathi") ?: "Marathi"
     fun setFilterLang(ctx: Context, v: String) = sp(ctx).edit().putString("filter_lang", v).apply()
 
+    fun getAutoStartOnBoot(ctx: Context): Boolean = sp(ctx).getBoolean("auto_start_boot", true)
+    fun setAutoStartOnBoot(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("auto_start_boot", v).apply()
+
     fun getM3uUrl(ctx: Context): String = sp(ctx).getString("m3u_url", DEFAULT_M3U_URL) ?: DEFAULT_M3U_URL
     fun setM3uUrl(ctx: Context, v: String) = sp(ctx).edit().putString("m3u_url", v.trim()).putString("m3u_local_uri", "").apply()
 
     fun getM3uLocalUri(ctx: Context): String = sp(ctx).getString("m3u_local_uri", "") ?: ""
     fun setM3uLocalUri(ctx: Context, v: String) = sp(ctx).edit().putString("m3u_local_uri", v).apply()
 
-    // Default to FILL so SD / 4:3 channels fill 16:9 screen without cropping bottom news tickers
     fun getVideoResizeMode(ctx: Context): Int = sp(ctx).getInt("video_resize_mode", MODE_FILL)
     fun setVideoResizeMode(ctx: Context, mode: Int) = sp(ctx).edit().putInt("video_resize_mode", mode).apply()
 

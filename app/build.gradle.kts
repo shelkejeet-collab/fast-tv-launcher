@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.fasttvlauncher"
         minSdk = 26
         targetSdk = 34
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "2").toInt()
-        versionName = "2.0"
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "3").toInt()
+        versionName = "2.1"
         buildConfigField("String", "TMDB_API_KEY", "\"$tmdbKey\"")
     }
 

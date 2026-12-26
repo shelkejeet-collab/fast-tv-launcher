@@ -22,7 +22,9 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var btnCorner: TextView
     private lateinit var btnSize: TextView
     private lateinit var btnLang: TextView
+    private lateinit var btnBannerLang: TextView
     private lateinit var btnScale: TextView
+    private lateinit var btnBootLaunch: TextView
 
     private val pickM3u = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -58,17 +60,41 @@ class SettingsActivity : AppCompatActivity() {
         }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(32), dp(24), dp(32), dp(24))
+            setPadding(dp(32), dp(22), dp(32), dp(22))
         }
 
         val title = TextView(this).apply {
-            text = "Fast TV Launcher — Settings"
+            text = "Fast TV Launcher v2.1 — Settings"
             setTextColor(Color.WHITE)
-            textSize = 24f
+            textSize = 23f
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, 0, 0, dp(16))
+            setPadding(0, 0, 0, dp(12))
         }
         box.addView(title)
+
+        // === DEFAULT LAUNCHER, BOOT AUTO-START & NOW PLAYING ===
+        box.addView(sectionTitle("Launcher Startup & Now Playing"))
+        val startRow = row()
+        startRow.addView(makePill("Set as Default Launcher") {
+            AppUtils.openSystemSettings(this, Settings.ACTION_HOME_SETTINGS)
+        })
+        btnBootLaunch = makePill("") {
+            val next = !Prefs.getAutoStartOnBoot(this)
+            Prefs.setAutoStartOnBoot(this, next)
+            updateLabels()
+        }
+        startRow.addView(btnBootLaunch)
+        startRow.addView(makePill("Allow Now Playing (Notification Access)") {
+            AppUtils.openSystemSettings(this, "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
+        })
+        btnBannerLang = makePill("") {
+            val langs = listOf("Marathi", "Hindi", "EN", "All")
+            val cur = langs.indexOf(Prefs.getFilterLang(this)).coerceAtLeast(0)
+            Prefs.setFilterLang(this, langs[(cur + 1) % langs.size])
+            updateLabels()
+        }
+        startRow.addView(btnBannerLang)
+        box.addView(startRow)
 
         // === OVERLAY CONTROLS ===
         box.addView(sectionTitle("Corner Clock & Weather Overlay (External Apps & Live TV)"))
@@ -119,18 +145,18 @@ class SettingsActivity : AppCompatActivity() {
         box.addView(sectionTitle("Live TV M3U / M3U8 Source & Screen Mode"))
         tvM3uStatus = TextView(this).apply {
             setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 13f
-            setPadding(0, 0, 0, dp(8))
+            textSize = 12f
+            setPadding(0, 0, 0, dp(6))
         }
         box.addView(tvM3uStatus)
 
         val m3uRow = row()
         m3uRow.addView(makePill("Set Custom M3U URL") { promptM3uUrl() })
         m3uRow.addView(makePill("Pick Local .M3U File") { pickM3u.launch(arrayOf("*/*")) })
-        m3uRow.addView(makePill("Reset Default Free M3U") {
+        m3uRow.addView(makePill("Reset Default M3U") {
             Prefs.setM3uUrl(this, Prefs.DEFAULT_M3U_URL)
             updateLabels()
-            Toast.makeText(this, "डिफॉल्ट मोफत M3U रिसेट झाले", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "डिफॉल्ट M3U रिसेट झाले", Toast.LENGTH_SHORT).show()
         })
         btnScale = makePill("") {
             Prefs.setVideoResizeMode(this, (Prefs.getVideoResizeMode(this) + 1) % 3)
@@ -140,20 +166,19 @@ class SettingsActivity : AppCompatActivity() {
         box.addView(m3uRow)
 
         // === TV / INPUT CUSTOM IPTV APPS ===
-        box.addView(sectionTitle("TV / Input — Custom IPTV App Shortcuts (Cricfy, Free TV, Live Magic, etc.)"))
+        box.addView(sectionTitle("TV / Input — Custom IPTV App Shortcuts"))
         val iptvRow = row()
         iptvRow.addView(makePill("Add / Remove IPTV App Shortcuts") { showIptvAppPicker() })
         box.addView(iptvRow)
 
         // === OTT CARD APP MAPPING ===
-        box.addView(sectionTitle("OTT Card App Mapping (e.g. Map Netflix / Prime to MovieBox)"))
+        box.addView(sectionTitle("OTT Card App Mapping"))
         val mapRow = row()
         listOf("ZEE5", "JioHotstar", "Netflix", "Prime Video").forEach { key ->
             mapRow.addView(makePill("Map $key") { showOttMapper(key) })
         }
         box.addView(mapRow)
 
-        // === BACK ===
         val backRow = row()
         backRow.addView(makePill("← Back to Launcher") { finish() })
         box.addView(backRow)
@@ -163,6 +188,8 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun updateLabels() {
+        btnBootLaunch.text = if (Prefs.getAutoStartOnBoot(this)) "Boot Auto-Open: ON" else "Boot Auto-Open: OFF"
+        btnBannerLang.text = "Banner Lang: ${Prefs.getFilterLang(this)}"
         btnOverlayToggle.text = if (Prefs.getOverlayEnabled(this)) "Overlay: ON" else "Overlay: OFF"
         btnCorner.text = "Corner: ${Prefs.getOverlayCorner(this)}"
         btnSize.text = "Size: ${Prefs.getOverlaySizeSp(this)}sp"
@@ -240,29 +267,29 @@ class SettingsActivity : AppCompatActivity() {
     private fun sectionTitle(text: String): TextView = TextView(this).apply {
         this.text = text
         setTextColor(Color.parseColor("#38BDF8"))
-        textSize = 15f
+        textSize = 14f
         typeface = Typeface.DEFAULT_BOLD
-        setPadding(0, dp(16), 0, dp(8))
+        setPadding(0, dp(12), 0, dp(6))
     }
 
     private fun row(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
-        setPadding(0, 0, 0, dp(8))
+        setPadding(0, 0, 0, dp(6))
     }
 
     private fun makePill(text: String, onClick: () -> Unit): TextView = TextView(this).apply {
         this.text = text
         setTextColor(Color.WHITE)
-        textSize = 13f
+        textSize = 12f
         setBackgroundResource(R.drawable.bg_pill_focus)
-        setPadding(dp(14), dp(8), dp(14), dp(8))
+        setPadding(dp(12), dp(7), dp(12), dp(7))
         isFocusable = true
         isClickable = true
         setOnClickListener { onClick() }
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { marginEnd = dp(8) }
+        ).apply { marginEnd = dp(6) }
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
