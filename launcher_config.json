@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "refresh_hours": 24,
+  "m3u_url": "https://raw.githubusercontent.com/shelkejeet-collab/fast-tv-launcher/main/my_channels.m3u",
+  "fallback_m3u_url": "https://iptv-org.github.io/iptv/languages/mar.m3u",
+  "rss_urls": {
+    "shevgaon": "https://news.google.com/rss/search?q=Shevgaon+OR+Ahilyanagar+Maharashtra&hl=mr&gl=IN&ceid=IN:mr",
+    "maharashtra": "https://news.google.com/rss/search?q=Maharashtra+breaking+news&hl=mr&gl=IN&ceid=IN:mr"
+  },
+  "hero_banner": {
+    "badge": "NEW • UPCOMING",
+    "title": "Fast TV Launcher",
+    "subtitle": "Ad-Free Marathi & Hindi Live TV"
+  },
+  "weather": {
+    "city": "Shevgaon",
+    "lat": 19.3504,
+    "lon": 75.2194
+  }
+}
