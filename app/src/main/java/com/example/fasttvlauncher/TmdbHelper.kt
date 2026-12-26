@@ -60,50 +60,113 @@ object TmdbHelper {
                     "EN" -> "en"
                     else -> "hi|mr"
                 }
-                val url = "https://api.themoviedb.org/3/discover/movie" +
-                    "?api_key=$key&region=IN&sort_by=primary_release_date.desc" +
-                    "&with_original_language=$origLang&page=1"
-                val json = JSONObject(WeatherNewsHelper.httpGet(url, 10_000))
-                val results = json.optJSONArray("results")
-                val list = mutableListOf<FeaturedItem>()
-                if (results != null) {
-                    val count = minOf(results.length(), 5)
-                    for (i in 0 until count) {
-                        val obj = results.getJSONObject(i)
-                        val title = obj.optString("title")
-                        if (title.isEmpty()) continue
-                        val release = obj.optString("release_date", "")
-                        val rating = obj.optDouble("vote_average", 0.0)
-                        val backdrop = obj.optString("backdrop_path", "")
-                        val id = obj.optInt("id", -1)
-                        val provider = if (id > 0) fetchInProvider(id, key) else "OTT"
-                        val ratingStr = if (rating > 0) "★ ${"%.1f".format(rating)}  •  " else ""
-                        val meta = "$ratingStr${release.ifEmpty { "2026" }}"
-                        val badge = if (release > "2026-12-26") "UPCOMING" else "NEW RELEASE"
-                        val ottKey = when {
-                            provider.contains("Zee", true) -> "ZEE5"
-                            provider.contains("Hotstar", true) || provider.contains("Jio", true) -> "JioHotstar"
-                            provider.contains("Netflix", true) -> "Netflix"
-                            provider.contains("Prime", true) || provider.contains("Amazon", true) -> "Prime Video"
-                            else -> "LiveTV"
-                        }
-                        list.add(
-                            FeaturedItem(
-                                badge = badge,
-                                title = title,
-                                meta = meta,
-                                providerName = provider,
-                                backdropUrl = if (backdrop.isNotEmpty()) "https://image.tmdb.org/t/p/w780$backdrop" else "",
-                                ottKey = ottKey
-                            )
-                        )
-                    }
+                var list = queryMovies(key, origLang, 5)
+                if (list.size < 3 && origLang != "hi|mr") {
+                    val extra = queryMovies(key, "hi|mr", 5)
+                    list = (list + extra).distinctBy { it.title }.take(5)
                 }
                 onDone(if (list.isNotEmpty()) list else FALLBACK_SLIDES)
             } catch (_: Exception) {
                 onDone(FALLBACK_SLIDES)
             }
         }
+    }
+
+    // Fetches real HD posters for all 6 OTT cards in a single fast call
+    fun fetchOttPosters(onDone: (Map<String, String>) -> Unit) {
+        val key = BuildConfig.TMDB_API_KEY.trim()
+        if (key.isEmpty()) {
+            onDone(emptyMap())
+            return
+        }
+        pool.execute {
+            try {
+                val url = "https://api.themoviedb.org/3/discover/movie" +
+                    "?api_key=$key&region=IN&sort_by=popularity.desc" +
+                    "&primary_release_date.gte=2024-06-01" +
+                    "&with_original_language=hi|mr|en&page=1"
+                val json = JSONObject(WeatherNewsHelper.httpGet(url, 12_000))
+                val results = json.optJSONArray("results")
+                val imgs = mutableListOf<String>()
+                if (results != null) {
+                    for (i in 0 until results.length()) {
+                        val obj = results.getJSONObject(i)
+                        val bp = obj.optString("backdrop_path", "")
+                        val pp = obj.optString("poster_path", "")
+                        val picked = when {
+                            bp.isNotEmpty() && bp != "null" -> bp
+                            pp.isNotEmpty() && pp != "null" -> pp
+                            else -> ""
+                        }
+                        if (picked.isNotEmpty()) {
+                            imgs.add("https://image.tmdb.org/t/p/w500$picked")
+                        }
+                        if (imgs.size >= 12) break
+                    }
+                }
+                val keys = listOf("ZEE5", "Hotstar", "Netflix", "Prime", "SmartTube", "Live News")
+                val map = mutableMapOf<String, String>()
+                keys.forEachIndexed { idx, cardKey ->
+                    val pickIdx = idx + 3 // different from Hero Banner's top 3 slides!
+                    val imgUrl = imgs.getOrNull(pickIdx) ?: imgs.getOrNull(idx)
+                    if (!imgUrl.isNullOrEmpty()) map[cardKey] = imgUrl
+                }
+                onDone(map)
+            } catch (_: Exception) {
+                onDone(emptyMap())
+            }
+        }
+    }
+
+    private fun queryMovies(key: String, origLang: String, maxCount: Int): List<FeaturedItem> {
+        val url = "https://api.themoviedb.org/3/discover/movie" +
+            "?api_key=$key&region=IN&sort_by=popularity.desc" +
+            "&primary_release_date.gte=2025-01-01" +
+            "&primary_release_date.lte=2027-06-30" +
+            "&with_original_language=$origLang&page=1"
+        val json = JSONObject(WeatherNewsHelper.httpGet(url, 12_000))
+        val results = json.optJSONArray("results") ?: return emptyList()
+        val list = mutableListOf<FeaturedItem>()
+        for (i in 0 until results.length()) {
+            if (list.size >= maxCount) break
+            val obj = results.getJSONObject(i)
+            val title = obj.optString("title")
+            if (title.isEmpty()) continue
+            val backdrop = obj.optString("backdrop_path", "")
+            val poster = obj.optString("poster_path", "")
+            val imagePath = when {
+                backdrop.isNotEmpty() && backdrop != "null" -> backdrop
+                poster.isNotEmpty() && poster != "null" -> poster
+                else -> ""
+            }
+            if (imagePath.isEmpty()) continue
+
+            val release = obj.optString("release_date", "")
+            val rating = obj.optDouble("vote_average", 0.0)
+            val id = obj.optInt("id", -1)
+            val provider = if (id > 0) fetchInProvider(id, key) else "OTT"
+            val ratingStr = if (rating > 0) "★ ${"%.1f".format(rating)}  •  " else ""
+            val meta = "$ratingStr${release.ifEmpty { "2026" }}"
+            val badge = if (release > "2026-12-26") "UPCOMING" else "NEW RELEASE"
+            val ottKey = when {
+                provider.contains("Zee", true) -> "ZEE5"
+                provider.contains("Hotstar", true) || provider.contains("Jio", true) -> "JioHotstar"
+                provider.contains("Netflix", true) -> "Netflix"
+                provider.contains("Prime", true) || provider.contains("Amazon", true) -> "Prime Video"
+                else -> "LiveTV"
+            }
+            list.add(
+                FeaturedItem(
+                    badge = badge,
+                    title = title,
+                    meta = meta,
+                    providerName = provider,
+                    backdropUrl = "https://image.tmdb.org/t/p/w780$imagePath",
+                    ottKey = ottKey
+                )
+            )
+        }
+        return list
     }
 
     private fun fetchInProvider(movieId: Int, apiKey: String): String {
@@ -130,8 +193,8 @@ object TmdbHelper {
         pool.execute {
             try {
                 val conn = URL(urlStr).openConnection() as HttpURLConnection
-                conn.connectTimeout = 7000
-                conn.readTimeout = 7000
+                conn.connectTimeout = 8000
+                conn.readTimeout = 8000
                 val bmp = conn.inputStream.use { BitmapFactory.decodeStream(it) }
                 conn.disconnect()
                 onDone(bmp)
