@@ -1,8 +1,13 @@
 package com.example.fasttvlauncher
 
+import android.app.Dialog
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -12,12 +17,16 @@ import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.view.Window
+import android.view.WindowManager
 import android.widget.EditText
 import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -29,7 +38,7 @@ class AllAppsActivity : AppCompatActivity() {
     private lateinit var tvClock: TextView
     private lateinit var tvWeather: TextView
     private var allApps: List<InstalledApp> = emptyList()
-    private var sortAsc = true
+    private var sortMode = 0 // 0 = Custom Order, 1 = A-Z, 2 = Z-A
     private var queryText = ""
     private val handler = Handler(Looper.getMainLooper())
 
@@ -51,6 +60,8 @@ class AllAppsActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        allApps = AppUtils.getInstalledLaunchableApps(this)
+        renderGrid()
         OverlayWidgetService.setLauncherVisible(this, true)
         handler.post(clockTick)
     }
@@ -68,7 +79,6 @@ class AllAppsActivity : AppCompatActivity() {
             setPadding(dp(24), dp(18), dp(24), dp(14))
         }
 
-        // === TOP BAR (Same clean bar as design mockup) ===
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -83,10 +93,7 @@ class AllAppsActivity : AppCompatActivity() {
             renderGrid()
         })
 
-        // Center Now Playing / Quick Media pill
-        val centerSpacer = LinearLayout(this).apply {
-            gravity = Gravity.CENTER
-        }
+        val centerSpacer = LinearLayout(this).apply { gravity = Gravity.CENTER }
         centerSpacer.addView(makePill("♪ SmartTube / Media") { AppUtils.launchSmartTubeOrYouTube(this) })
         topBar.addView(centerSpacer, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
@@ -105,7 +112,6 @@ class AllAppsActivity : AppCompatActivity() {
         topBar.addView(tvWeather)
         outer.addView(topBar)
 
-        // === SUB-HEADER: ← All Apps | Search | Sort A-Z ===
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -138,20 +144,23 @@ class AllAppsActivity : AppCompatActivity() {
                 override fun afterTextChanged(s: Editable?) {}
             })
         }
-        header.addView(etSearch, LinearLayout.LayoutParams(dp(210), LinearLayout.LayoutParams.WRAP_CONTENT))
+        header.addView(etSearch, LinearLayout.LayoutParams(dp(200), LinearLayout.LayoutParams.WRAP_CONTENT))
 
-        val spacer = View(this)
-        header.addView(spacer, LinearLayout.LayoutParams(dp(10), 1))
-        val sortBtn = makePill("⇅ A–Z") {}
+        header.addView(View(this), LinearLayout.LayoutParams(dp(10), 1))
+        val sortBtn = makePill("⇅ Order") {}
         sortBtn.setOnClickListener {
-            sortAsc = !sortAsc
-            sortBtn.text = if (sortAsc) "⇅ A–Z" else "⇅ Z–A"
+            sortMode = (sortMode + 1) % 3
+            sortBtn.text = when (sortMode) {
+                1 -> "⇅ A–Z"
+                2 -> "⇅ Z–A"
+                else -> "⇅ Order"
+            }
             renderGrid()
         }
         header.addView(sortBtn)
+        header.addView(makePill("👁 Hidden") { showHiddenDialog() })
         outer.addView(header)
 
-        // === 6-COLUMN APP GRID ===
         val scroll = ScrollView(this)
         grid = GridLayout(this).apply {
             columnCount = 6
@@ -161,7 +170,7 @@ class AllAppsActivity : AppCompatActivity() {
         outer.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
         val footer = TextView(this).apply {
-            text = "Press BACK to return to Home screen"
+            text = "OK लाँग-प्रेस करा: Move / Hide / App Info / Uninstall  •  BACK: Home"
             setTextColor(Color.parseColor("#64748B"))
             textSize = 12f
             gravity = Gravity.CENTER
@@ -171,12 +180,30 @@ class AllAppsActivity : AppCompatActivity() {
         return outer
     }
 
+    private fun orderedVisibleApps(): List<InstalledApp> {
+        val hidden = Prefs.getHiddenPackages(this)
+        val visible = allApps.filter { !hidden.contains(it.packageName) }
+        val customOrder = Prefs.getAppOrder(this)
+        val ordered = if (customOrder.isEmpty()) {
+            visible.sortedBy { it.label.lowercase() }
+        } else {
+            visible.sortedWith(compareBy<InstalledApp>(
+                { val idx = customOrder.indexOf(it.packageName); if (idx >= 0) idx else Int.MAX_VALUE },
+                { it.label.lowercase() }
+            ))
+        }
+        return when (sortMode) {
+            1 -> ordered.sortedBy { it.label.lowercase() }
+            2 -> ordered.sortedByDescending { it.label.lowercase() }
+            else -> ordered
+        }
+    }
+
     private fun renderGrid() {
         grid.removeAllViews()
         val pm = packageManager
-        val filtered = allApps
+        val filtered = orderedVisibleApps()
             .filter { queryText.isBlank() || it.label.contains(queryText, ignoreCase = true) }
-            .let { if (sortAsc) it.sortedBy { a -> a.label.lowercase() } else it.sortedByDescending { a -> a.label.lowercase() } }
 
         filtered.forEach { app ->
             val card = LinearLayout(this).apply {
@@ -187,6 +214,10 @@ class AllAppsActivity : AppCompatActivity() {
                 isFocusable = true
                 isClickable = true
                 setOnClickListener { AppUtils.launchPackage(this@AllAppsActivity, app.packageName) }
+                setOnLongClickListener {
+                    showAtvStyleMenu(app)
+                    true
+                }
             }
             val iv = ImageView(this).apply {
                 try {
@@ -213,6 +244,205 @@ class AllAppsActivity : AppCompatActivity() {
             }
             grid.addView(card, glp)
         }
+    }
+
+    // === ATV LAUNCHER STYLE RIGHT-SIDE OPTIONS PANEL ===
+    private fun showAtvStyleMenu(app: InstalledApp) {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(22), dp(18), dp(18))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    Color.parseColor("#F018273B"),
+                    Color.parseColor("#F50D1726")
+                )
+            ).apply {
+                setStroke(dp(1), Color.parseColor("#334155"))
+            }
+        }
+
+        // App Header (Icon + Name + Version)
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(14))
+        }
+        val ivIcon = ImageView(this).apply {
+            try { setImageDrawable(packageManager.getApplicationIcon(app.packageName)) } catch (_: Exception) {}
+        }
+        val verName = try {
+            val pi = packageManager.getPackageInfo(app.packageName, 0)
+            "v${pi.versionName ?: "1.0"}"
+        } catch (_: Exception) {
+            ""
+        }
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+        }
+        titleCol.addView(TextView(this).apply {
+            text = app.label
+            setTextColor(Color.WHITE)
+            textSize = 17f
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        if (verName.isNotEmpty()) {
+            titleCol.addView(TextView(this).apply {
+                text = verName
+                setTextColor(Color.parseColor("#94A3B8"))
+                textSize = 12f
+            })
+        }
+        header.addView(ivIcon, LinearLayout.LayoutParams(dp(44), dp(44)))
+        header.addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        panel.addView(header)
+
+        val divider = View(this).apply {
+            setBackgroundColor(Color.parseColor("#334155"))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                bottomMargin = dp(10)
+            }
+        }
+        panel.addView(divider)
+
+        val list = orderedVisibleApps().map { it.packageName }.toMutableList()
+        val idx = list.indexOf(app.packageName)
+
+        val btnMoveLeft = makeMenuItem("←   Move Left") {
+            if (idx > 0) {
+                list.removeAt(idx)
+                list.add(idx - 1, app.packageName)
+                Prefs.setAppOrder(this, list)
+                sortMode = 0
+                renderGrid()
+            }
+            dialog.dismiss()
+        }
+        panel.addView(btnMoveLeft)
+
+        panel.addView(makeMenuItem("→   Move Right") {
+            if (idx >= 0 && idx < list.lastIndex) {
+                list.removeAt(idx)
+                list.add(idx + 1, app.packageName)
+                Prefs.setAppOrder(this, list)
+                sortMode = 0
+                renderGrid()
+            }
+            dialog.dismiss()
+        })
+
+        panel.addView(makeMenuItem("★   Move to Home Top") {
+            if (idx >= 0) {
+                list.removeAt(idx)
+                list.add(0, app.packageName)
+                Prefs.setAppOrder(this, list)
+                sortMode = 0
+                renderGrid()
+                Toast.makeText(this, "${app.label} होमवर पहिले ठेवले", Toast.LENGTH_SHORT).show()
+            }
+            dialog.dismiss()
+        })
+
+        panel.addView(makeMenuItem("Hide") {
+            Prefs.hidePackage(this, app.packageName)
+            Toast.makeText(this, "${app.label} लपवले (Hidden मधून परत आणा)", Toast.LENGTH_SHORT).show()
+            renderGrid()
+            dialog.dismiss()
+        })
+
+        panel.addView(makeMenuItem("ℹ   App Info") {
+            dialog.dismiss()
+            try {
+                val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:${app.packageName}")
+                }
+                startActivity(i)
+            } catch (_: Exception) {
+            }
+        })
+
+        panel.addView(makeMenuItem("✕   Uninstall") {
+            dialog.dismiss()
+            try {
+                val i = Intent(Intent.ACTION_DELETE).apply {
+                    data = Uri.parse("package:${app.packageName}")
+                }
+                startActivity(i)
+            } catch (_: Exception) {
+            }
+        })
+
+        val spacer = View(this)
+        panel.addView(spacer, LinearLayout.LayoutParams(1, 0, 1f))
+        panel.addView(makeMenuItem("Hidden Apps") {
+            dialog.dismiss()
+            showHiddenDialog()
+        })
+
+        dialog.setContentView(panel)
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.END)
+            setLayout(dp(270), WindowManager.LayoutParams.MATCH_PARENT)
+            setDimAmount(0.45f)
+        }
+        dialog.show()
+        btnMoveLeft.requestFocus()
+    }
+
+    private fun makeMenuItem(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
+        text = label
+        setTextColor(Color.WHITE)
+        textSize = 15f
+        typeface = Typeface.DEFAULT_BOLD
+        setPadding(dp(16), dp(12), dp(16), dp(12))
+        isFocusable = true
+        isClickable = true
+        background = StateListDrawable().apply {
+            addState(
+                intArrayOf(android.R.attr.state_focused),
+                GradientDrawable().apply {
+                    setColor(Color.parseColor("#38BDF8"))
+                    cornerRadius = dp(10).toFloat()
+                }
+            )
+            addState(
+                intArrayOf(),
+                GradientDrawable().apply {
+                    setColor(Color.TRANSPARENT)
+                    cornerRadius = dp(10).toFloat()
+                }
+            )
+        }
+        setOnClickListener { onClick() }
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(4) }
+    }
+
+    private fun showHiddenDialog() {
+        val hiddenSet = Prefs.getHiddenPackages(this)
+        val hiddenApps = allApps.filter { hiddenSet.contains(it.packageName) }
+        if (hiddenApps.isEmpty()) {
+            Toast.makeText(this, "एकही ॲप लपवलेले नाही", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val names = hiddenApps.map { "Unhide: ${it.label}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Hidden Apps")
+            .setItems(names) { _, idx ->
+                Prefs.unhidePackage(this, hiddenApps[idx].packageName)
+                Toast.makeText(this, "${hiddenApps[idx].label} परत दाखवले", Toast.LENGTH_SHORT).show()
+                renderGrid()
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun makePill(text: String, onClick: () -> Unit): TextView = TextView(this).apply {
