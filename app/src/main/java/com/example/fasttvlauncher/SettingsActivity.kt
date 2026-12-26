@@ -18,6 +18,7 @@ import androidx.appcompat.app.AppCompatActivity
 class SettingsActivity : AppCompatActivity() {
 
     private lateinit var tvM3uStatus: TextView
+    private lateinit var tvWallpaperStatus: TextView
     private lateinit var btnOverlayToggle: TextView
     private lateinit var btnCorner: TextView
     private lateinit var btnSize: TextView
@@ -35,6 +36,18 @@ class SettingsActivity : AppCompatActivity() {
             Prefs.setM3uLocalUri(this, uri.toString())
             updateLabels()
             Toast.makeText(this, "लोकल M3U फाईल सेव्ह झाली", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private val pickWallpaper = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {
+            }
+            Prefs.setWallpaperUri(this, uri.toString())
+            updateLabels()
+            Toast.makeText(this, "बॅकग्राउंड इमेज सेव्ह झाली", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -64,13 +77,32 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         val title = TextView(this).apply {
-            text = "Fast TV Launcher v2.1 — Settings"
+            text = "Fast TV Launcher v2.2 — Settings"
             setTextColor(Color.WHITE)
             textSize = 23f
             typeface = Typeface.DEFAULT_BOLD
             setPadding(0, 0, 0, dp(12))
         }
         box.addView(title)
+
+        // === BACKGROUND IMAGE & HIDDEN APPS ===
+        box.addView(sectionTitle("Home Background Image & Hidden Apps"))
+        tvWallpaperStatus = TextView(this).apply {
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 12f
+            setPadding(0, 0, 0, dp(6))
+        }
+        box.addView(tvWallpaperStatus)
+
+        val bgRow = row()
+        bgRow.addView(makePill("Pick Background Image") { pickWallpaper.launch(arrayOf("image/*")) })
+        bgRow.addView(makePill("Reset Dark Background") {
+            Prefs.setWallpaperUri(this, "")
+            updateLabels()
+            Toast.makeText(this, "डिफॉल्ट डार्क बॅकग्राउंड लावले", Toast.LENGTH_SHORT).show()
+        })
+        bgRow.addView(makePill("Manage Hidden Apps") { showHiddenAppsDialog() })
+        box.addView(bgRow)
 
         // === DEFAULT LAUNCHER, BOOT AUTO-START & NOW PLAYING ===
         box.addView(sectionTitle("Launcher Startup & Now Playing"))
@@ -188,6 +220,12 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun updateLabels() {
+        val wp = Prefs.getWallpaperUri(this)
+        tvWallpaperStatus.text = if (wp.isNotEmpty()) {
+            "Active Background: Custom Image Selected"
+        } else {
+            "Active Background: Default Dark Cinema Theme"
+        }
         btnBootLaunch.text = if (Prefs.getAutoStartOnBoot(this)) "Boot Auto-Open: ON" else "Boot Auto-Open: OFF"
         btnBannerLang.text = "Banner Lang: ${Prefs.getFilterLang(this)}"
         btnOverlayToggle.text = if (Prefs.getOverlayEnabled(this)) "Overlay: ON" else "Overlay: OFF"
@@ -206,6 +244,24 @@ class SettingsActivity : AppCompatActivity() {
         } else {
             "Active URL: ${Prefs.getM3uUrl(this)}"
         }
+    }
+
+    private fun showHiddenAppsDialog() {
+        val hiddenSet = Prefs.getHiddenPackages(this)
+        val apps = AppUtils.getInstalledLaunchableApps(this).filter { hiddenSet.contains(it.packageName) }
+        if (apps.isEmpty()) {
+            Toast.makeText(this, "एकही ॲप लपवलेले नाही", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val names = apps.map { "Unhide: ${it.label}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Hidden Apps")
+            .setItems(names) { _, idx ->
+                Prefs.unhidePackage(this, apps[idx].packageName)
+                Toast.makeText(this, "${apps[idx].label} परत दाखवले", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun promptM3uUrl() {
