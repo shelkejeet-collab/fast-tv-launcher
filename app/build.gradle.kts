@@ -3,18 +3,30 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val tmdbKey = (System.getenv("TMDB_API_KEY") ?: "").replace("\"", "")
+val tmdbKey = (System.getenv("TMDB_API_KEY") ?: "").replace("\"", "").trim()
 
 android {
     namespace = "com.example.fasttvlauncher"
     compileSdk = 34
+
+    signingConfigs {
+        getByName("debug") {
+            val ks = file("${System.getProperty("user.home")}/.android/debug.keystore")
+            if (ks.exists()) {
+                storeFile = ks
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
 
     defaultConfig {
         applicationId = "com.example.fasttvlauncher"
         minSdk = 26
         targetSdk = 34
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "3").toInt()
-        versionName = "2.1"
+        versionName = "2.3"
         buildConfigField("String", "TMDB_API_KEY", "\"$tmdbKey\"")
     }
 
@@ -23,6 +35,9 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
         }
