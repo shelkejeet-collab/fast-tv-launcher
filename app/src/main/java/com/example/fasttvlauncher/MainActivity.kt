@@ -1172,7 +1172,7 @@ class MainActivity : AppCompatActivity() {
         val hidden = Prefs.getHiddenPackages(this)
         val order = Prefs.getAppOrder(this)
         val all = AppUtils.getInstalledLaunchableApps(this).filterNot { it.packageName in hidden }
-        val sorted = all.sortedWith(compareBy<AppEntry> {
+        val sorted = all.sortedWith(compareBy<InstalledApp> {
             val idx = order.indexOf(it.packageName)
             if (idx >= 0) idx else Int.MAX_VALUE
         }.thenBy { it.label.lowercase() })
