@@ -16,6 +16,7 @@ import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.Window
 import android.view.WindowManager
@@ -26,7 +27,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -34,12 +34,14 @@ import java.util.Locale
 
 class AllAppsActivity : AppCompatActivity() {
 
+    private val cols = 6
     private lateinit var grid: GridLayout
     private lateinit var tvClock: TextView
     private lateinit var tvWeather: TextView
+    private lateinit var tvFooter: TextView
     private var allApps: List<InstalledApp> = emptyList()
-    private var sortMode = 0 // 0 = Custom Order, 1 = A-Z, 2 = Z-A
     private var queryText = ""
+    private var movingPkg: String? = null
     private val handler = Handler(Looper.getMainLooper())
 
     private val clockTick = object : Runnable {
@@ -70,6 +72,38 @@ class AllAppsActivity : AppCompatActivity() {
         handler.removeCallbacks(clockTick)
         OverlayWidgetService.setLauncherVisible(this, false)
         super.onPause()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val pkg = movingPkg
+        if (pkg != null && event.action == KeyEvent.ACTION_DOWN) {
+            val list = orderedVisibleApps().map { it.packageName }.toMutableList()
+            val idx = list.indexOf(pkg)
+            if (idx >= 0) {
+                val target = when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> (idx - 1).coerceAtLeast(0)
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> (idx + 1).coerceAtMost(list.lastIndex)
+                    KeyEvent.KEYCODE_DPAD_UP -> (idx - cols).coerceAtLeast(0)
+                    KeyEvent.KEYCODE_DPAD_DOWN -> (idx + cols).coerceAtMost(list.lastIndex)
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BACK -> {
+                        movingPkg = null
+                        tvFooter.text = "OK लाँग-प्रेस करा: Move / Hide / App Info / Uninstall  •  BACK: Home"
+                        renderGrid()
+                        Toast.makeText(this, "नवीन जागा सेव्ह झाली", Toast.LENGTH_SHORT).show()
+                        return true
+                    }
+                    else -> return super.dispatchKeyEvent(event)
+                }
+                if (target != idx) {
+                    list.removeAt(idx)
+                    list.add(target, pkg)
+                    Prefs.setAppOrder(this, list)
+                    renderGrid()
+                }
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun buildUi(): View {
@@ -112,6 +146,7 @@ class AllAppsActivity : AppCompatActivity() {
         topBar.addView(tvWeather)
         outer.addView(topBar)
 
+        // Clean header: ← Home | All Apps | Search apps... (no Z-A / Hidden clutter!)
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -125,7 +160,7 @@ class AllAppsActivity : AppCompatActivity() {
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(12), 0, dp(16), 0)
         }
-        header.addView(title)
+        header.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
         val etSearch = EditText(this).apply {
             hint = "Search apps..."
@@ -134,7 +169,7 @@ class AllAppsActivity : AppCompatActivity() {
             textSize = 13f
             setSingleLine(true)
             setBackgroundResource(R.drawable.bg_app_card)
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setPadding(dp(14), dp(6), dp(14), dp(6))
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -144,39 +179,25 @@ class AllAppsActivity : AppCompatActivity() {
                 override fun afterTextChanged(s: Editable?) {}
             })
         }
-        header.addView(etSearch, LinearLayout.LayoutParams(dp(200), LinearLayout.LayoutParams.WRAP_CONTENT))
-
-        header.addView(View(this), LinearLayout.LayoutParams(dp(10), 1))
-        val sortBtn = makePill("⇅ Order") {}
-        sortBtn.setOnClickListener {
-            sortMode = (sortMode + 1) % 3
-            sortBtn.text = when (sortMode) {
-                1 -> "⇅ A–Z"
-                2 -> "⇅ Z–A"
-                else -> "⇅ Order"
-            }
-            renderGrid()
-        }
-        header.addView(sortBtn)
-        header.addView(makePill("👁 Hidden") { showHiddenDialog() })
+        header.addView(etSearch, LinearLayout.LayoutParams(dp(240), LinearLayout.LayoutParams.WRAP_CONTENT))
         outer.addView(header)
 
         val scroll = ScrollView(this)
         grid = GridLayout(this).apply {
-            columnCount = 6
+            columnCount = cols
             useDefaultMargins = false
         }
         scroll.addView(grid)
         outer.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        val footer = TextView(this).apply {
+        tvFooter = TextView(this).apply {
             text = "OK लाँग-प्रेस करा: Move / Hide / App Info / Uninstall  •  BACK: Home"
             setTextColor(Color.parseColor("#64748B"))
             textSize = 12f
             gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, 0)
         }
-        outer.addView(footer)
+        outer.addView(tvFooter)
         return outer
     }
 
@@ -184,18 +205,13 @@ class AllAppsActivity : AppCompatActivity() {
         val hidden = Prefs.getHiddenPackages(this)
         val visible = allApps.filter { !hidden.contains(it.packageName) }
         val customOrder = Prefs.getAppOrder(this)
-        val ordered = if (customOrder.isEmpty()) {
+        return if (customOrder.isEmpty()) {
             visible.sortedBy { it.label.lowercase() }
         } else {
             visible.sortedWith(compareBy<InstalledApp>(
                 { val idx = customOrder.indexOf(it.packageName); if (idx >= 0) idx else Int.MAX_VALUE },
                 { it.label.lowercase() }
             ))
-        }
-        return when (sortMode) {
-            1 -> ordered.sortedBy { it.label.lowercase() }
-            2 -> ordered.sortedByDescending { it.label.lowercase() }
-            else -> ordered
         }
     }
 
@@ -205,30 +221,44 @@ class AllAppsActivity : AppCompatActivity() {
         val filtered = orderedVisibleApps()
             .filter { queryText.isBlank() || it.label.contains(queryText, ignoreCase = true) }
 
+        var viewToFocus: View? = null
         filtered.forEach { app ->
+            val isMoving = (app.packageName == movingPkg)
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setBackgroundResource(R.drawable.bg_app_card)
+                background = if (isMoving) {
+                    GradientDrawable().apply {
+                        setColor(Color.parseColor("#0284C7"))
+                        setStroke(dp(3), Color.parseColor("#FACC15"))
+                        cornerRadius = dp(12).toFloat()
+                    }
+                } else {
+                    resources.getDrawable(R.drawable.bg_app_card, theme)
+                }
                 setPadding(dp(10), dp(12), dp(10), dp(12))
                 isFocusable = true
                 isClickable = true
-                setOnClickListener { AppUtils.launchPackage(this@AllAppsActivity, app.packageName) }
+                setOnClickListener {
+                    if (movingPkg == null) {
+                        AppUtils.launchPackage(this@AllAppsActivity, app.packageName)
+                    }
+                }
                 setOnLongClickListener {
-                    showAtvStyleMenu(app)
+                    if (movingPkg == null) showAtvStyleMenu(app)
                     true
                 }
             }
+            if (isMoving) viewToFocus = card
+
             val iv = ImageView(this).apply {
-                try {
-                    setImageDrawable(pm.getApplicationIcon(app.packageName))
-                } catch (_: Exception) {
-                }
+                try { setImageDrawable(pm.getApplicationIcon(app.packageName)) } catch (_: Exception) {}
             }
             val tv = TextView(this).apply {
-                text = app.label
+                text = (if (isMoving) "✥ " else "") + app.label
                 setTextColor(Color.WHITE)
                 textSize = 12f
+                typeface = if (isMoving) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
                 setPadding(dp(8), 0, 0, 0)
@@ -244,6 +274,7 @@ class AllAppsActivity : AppCompatActivity() {
             }
             grid.addView(card, glp)
         }
+        viewToFocus?.post { viewToFocus?.requestFocus() }
     }
 
     // === ATV LAUNCHER STYLE RIGHT-SIDE OPTIONS PANEL ===
@@ -264,7 +295,6 @@ class AllAppsActivity : AppCompatActivity() {
             }
         }
 
-        // App Header (Icon + Name + Version)
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -310,47 +340,20 @@ class AllAppsActivity : AppCompatActivity() {
         }
         panel.addView(divider)
 
-        val list = orderedVisibleApps().map { it.packageName }.toMutableList()
-        val idx = list.indexOf(app.packageName)
-
-        val btnMoveLeft = makeMenuItem("←   Move Left") {
-            if (idx > 0) {
-                list.removeAt(idx)
-                list.add(idx - 1, app.packageName)
-                Prefs.setAppOrder(this, list)
-                sortMode = 0
-                renderGrid()
-            }
+        val btnMove = makeMenuItem("✥   Move (↑ ↓ ← →)") {
             dialog.dismiss()
+            if (queryText.isNotEmpty()) {
+                queryText = ""
+            }
+            movingPkg = app.packageName
+            tvFooter.text = "MOVE MODE: रिमोटने ↑ ↓ ← → सरकवा आणि OK दाबून सेव्ह करा!"
+            renderGrid()
         }
-        panel.addView(btnMoveLeft)
-
-        panel.addView(makeMenuItem("→   Move Right") {
-            if (idx >= 0 && idx < list.lastIndex) {
-                list.removeAt(idx)
-                list.add(idx + 1, app.packageName)
-                Prefs.setAppOrder(this, list)
-                sortMode = 0
-                renderGrid()
-            }
-            dialog.dismiss()
-        })
-
-        panel.addView(makeMenuItem("★   Move to Home Top") {
-            if (idx >= 0) {
-                list.removeAt(idx)
-                list.add(0, app.packageName)
-                Prefs.setAppOrder(this, list)
-                sortMode = 0
-                renderGrid()
-                Toast.makeText(this, "${app.label} होमवर पहिले ठेवले", Toast.LENGTH_SHORT).show()
-            }
-            dialog.dismiss()
-        })
+        panel.addView(btnMove)
 
         panel.addView(makeMenuItem("Hide") {
             Prefs.hidePackage(this, app.packageName)
-            Toast.makeText(this, "${app.label} लपवले (Hidden मधून परत आणा)", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "${app.label} लपवले (Settings मध्ये Unhide करा)", Toast.LENGTH_SHORT).show()
             renderGrid()
             dialog.dismiss()
         })
@@ -358,30 +361,19 @@ class AllAppsActivity : AppCompatActivity() {
         panel.addView(makeMenuItem("ℹ   App Info") {
             dialog.dismiss()
             try {
-                val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                     data = Uri.parse("package:${app.packageName}")
-                }
-                startActivity(i)
-            } catch (_: Exception) {
-            }
+                })
+            } catch (_: Exception) {}
         })
 
         panel.addView(makeMenuItem("✕   Uninstall") {
             dialog.dismiss()
             try {
-                val i = Intent(Intent.ACTION_DELETE).apply {
+                startActivity(Intent(Intent.ACTION_DELETE).apply {
                     data = Uri.parse("package:${app.packageName}")
-                }
-                startActivity(i)
-            } catch (_: Exception) {
-            }
-        })
-
-        val spacer = View(this)
-        panel.addView(spacer, LinearLayout.LayoutParams(1, 0, 1f))
-        panel.addView(makeMenuItem("Hidden Apps") {
-            dialog.dismiss()
-            showHiddenDialog()
+                })
+            } catch (_: Exception) {}
         })
 
         dialog.setContentView(panel)
@@ -392,7 +384,7 @@ class AllAppsActivity : AppCompatActivity() {
             setDimAmount(0.45f)
         }
         dialog.show()
-        btnMoveLeft.requestFocus()
+        btnMove.requestFocus()
     }
 
     private fun makeMenuItem(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
@@ -424,25 +416,6 @@ class AllAppsActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(4) }
-    }
-
-    private fun showHiddenDialog() {
-        val hiddenSet = Prefs.getHiddenPackages(this)
-        val hiddenApps = allApps.filter { hiddenSet.contains(it.packageName) }
-        if (hiddenApps.isEmpty()) {
-            Toast.makeText(this, "एकही ॲप लपवलेले नाही", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val names = hiddenApps.map { "Unhide: ${it.label}" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Hidden Apps")
-            .setItems(names) { _, idx ->
-                Prefs.unhidePackage(this, hiddenApps[idx].packageName)
-                Toast.makeText(this, "${hiddenApps[idx].label} परत दाखवले", Toast.LENGTH_SHORT).show()
-                renderGrid()
-            }
-            .setNegativeButton("Close", null)
-            .show()
     }
 
     private fun makePill(text: String, onClick: () -> Unit): TextView = TextView(this).apply {
