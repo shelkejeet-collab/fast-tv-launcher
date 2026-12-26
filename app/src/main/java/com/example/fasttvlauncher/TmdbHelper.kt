@@ -221,36 +221,46 @@ object TmdbHelper {
         pool.execute {
             val map = mutableMapOf<String, String>()
             val providers = listOf(
-                "ZEE5" to "232",
-                "Hotstar" to "122",
-                "Netflix" to "8",
-                "Prime" to "119"
+                "ZEE5" to listOf("232"),
+                "Hotstar" to listOf("122", "2336", "337"),
+                "Netflix" to listOf("8"),
+                "Prime" to listOf("119")
             )
-            for ((name, pid) in providers) {
-                try {
-                    val url = "https://api.themoviedb.org/3/discover/movie" +
-                        "?api_key=$key&watch_region=IN&with_watch_providers=$pid&sort_by=popularity.desc&page=1"
-                    val results = JSONObject(WeatherNewsHelper.httpGet(url, 8000)).optJSONArray("results")
-                    if (results != null && results.length() > 0) {
-                        val backdrop = results.getJSONObject(0).optString("backdrop_path", "")
-                        if (backdrop.isNotEmpty()) {
-                            map[name] = "https://image.tmdb.org/t/p/w500$backdrop"
+            for ((name, pids) in providers) {
+                var found = ""
+                for (pid in pids) {
+                    if (found.isNotEmpty()) break
+                    for (type in listOf("movie", "tv")) {
+                        if (found.isNotEmpty()) break
+                        try {
+                            val url = "https://api.themoviedb.org/3/discover/$type" +
+                                "?api_key=$key&watch_region=IN&with_watch_providers=$pid&sort_by=popularity.desc&page=1"
+                            val results = JSONObject(WeatherNewsHelper.httpGet(url, 8000)).optJSONArray("results") ?: continue
+                            for (i in 0 until minOf(results.length(), 10)) {
+                                val b = results.getJSONObject(i).optString("backdrop_path", "")
+                                if (b.isNotEmpty()) {
+                                    found = "https://image.tmdb.org/t/p/w500$b"
+                                    break
+                                }
+                            }
+                        } catch (_: Exception) {
                         }
                     }
-                } catch (_: Exception) {
                 }
+                if (found.isNotEmpty()) map[name] = found
             }
             try {
                 val url = "https://api.themoviedb.org/3/trending/all/week?api_key=$key&region=IN"
                 val results = JSONObject(WeatherNewsHelper.httpGet(url, 8000)).optJSONArray("results")
                 if (results != null) {
                     val paths = mutableListOf<String>()
-                    for (i in 0 until minOf(results.length(), 8)) {
+                    for (i in 0 until minOf(results.length(), 12)) {
                         val b = results.getJSONObject(i).optString("backdrop_path", "")
                         if (b.isNotEmpty()) paths.add("https://image.tmdb.org/t/p/w500$b")
                     }
                     if (paths.size >= 1) map["SmartTube"] = paths[0]
                     if (paths.size >= 2) map["Live News"] = paths[1]
+                    if (!map.containsKey("Hotstar") && paths.size >= 3) map["Hotstar"] = paths[2]
                 }
             } catch (_: Exception) {
             }
