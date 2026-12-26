@@ -17,6 +17,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -63,6 +64,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val heroAutoSlide = object : Runnable {
+        override fun run() {
+            if (slides.size > 1) {
+                heroIndex = (heroIndex + 1) % slides.size
+                showHeroSlide()
+            }
+            handler.postDelayed(this, 6_000L)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(buildUi())
@@ -75,6 +86,8 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         OverlayWidgetService.setLauncherVisible(this, true)
         handler.post(clockTick)
+        handler.removeCallbacks(heroAutoSlide)
+        handler.postDelayed(heroAutoSlide, 6_000L)
         loadAppsRow()
         refreshWeatherAndNews()
         updateNowPlaying()
@@ -82,10 +95,19 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         handler.removeCallbacks(clockTick)
+        handler.removeCallbacks(heroAutoSlide)
         // Hide mini player when opening another app
         mediaBar.visibility = View.INVISIBLE
         OverlayWidgetService.setLauncherVisible(this, false)
         super.onPause()
+    }
+
+    private fun stepHero(delta: Int) {
+        if (slides.isEmpty()) return
+        heroIndex = (heroIndex + delta + slides.size) % slides.size
+        showHeroSlide()
+        handler.removeCallbacks(heroAutoSlide)
+        handler.postDelayed(heroAutoSlide, 6_000L)
     }
 
     private fun buildUi(): View {
@@ -120,7 +142,7 @@ class MainActivity : AppCompatActivity() {
             updateNowPlaying()
         })
 
-        // Center auto-show / auto-hide Now Playing bar (hidden when no music/media app is playing!)
+        // Center auto-show / auto-hide Now Playing bar
         val centerWrap = FrameLayout(this)
         mediaBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -155,14 +177,20 @@ class MainActivity : AppCompatActivity() {
         mediaTexts.addView(tvMediaTitle)
         mediaTexts.addView(tvMediaSub)
 
-        val btnMediaPrev = makeTinyCtl("⏮") { activeController?.transportControls?.skipToPrevious() }
+        val btnMediaPrev = makeTinyCtl("⏮") {
+            activeController?.transportControls?.skipToPrevious()
+            handler.postDelayed({ updateNowPlaying() }, 350L)
+        }
         btnMediaPlay = makeTinyCtl("⏸") {
             val ctrl = activeController ?: return@makeTinyCtl
             val playing = ctrl.playbackState?.state == PlaybackState.STATE_PLAYING
             if (playing) ctrl.transportControls.pause() else ctrl.transportControls.play()
             handler.postDelayed({ updateNowPlaying() }, 250L)
         }
-        val btnMediaNext = makeTinyCtl("⏭") { activeController?.transportControls?.skipToNext() }
+        val btnMediaNext = makeTinyCtl("⏭") {
+            activeController?.transportControls?.skipToNext()
+            handler.postDelayed({ updateNowPlaying() }, 350L)
+        }
         val btnMediaClose = makeTinyCtl("✕") {
             mediaDismissedTrack = tvMediaTitle.text.toString()
             activeController?.transportControls?.pause()
@@ -208,6 +236,21 @@ class MainActivity : AppCompatActivity() {
             isClickable = true
             background = makeHeroCardDrawable()
             clipToOutline = true
+            setOnKeyListener { _, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    when (keyCode) {
+                        KeyEvent.KEYCODE_DPAD_LEFT -> {
+                            stepHero(-1)
+                            return@setOnKeyListener true
+                        }
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            stepHero(1)
+                            return@setOnKeyListener true
+                        }
+                    }
+                }
+                false
+            }
             setOnClickListener {
                 val item = slides.getOrNull(heroIndex)
                 when (item?.ottKey) {
@@ -253,7 +296,7 @@ class MainActivity : AppCompatActivity() {
         val heroContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(34), dp(14), dp(34), dp(18))
+            setPadding(dp(48), dp(14), dp(48), dp(18))
         }
         tvHeroBadge = TextView(this).apply {
             text = "NEW • UPCOMING"
@@ -289,7 +332,7 @@ class MainActivity : AppCompatActivity() {
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         )
 
-        // Bottom-right OTT Provider badge ("Streaming on ZEE5 / Netflix / etc.")
+        // Bottom-right OTT Provider badge
         tvHeroProvider = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 12f
@@ -315,12 +358,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             isFocusable = true
             isClickable = true
-            setOnClickListener {
-                if (slides.isNotEmpty()) {
-                    heroIndex = (heroIndex - 1 + slides.size) % slides.size
-                    showHeroSlide()
-                }
-            }
+            setOnClickListener { stepHero(-1) }
         }
         val btnNext = TextView(this).apply {
             text = "›"
@@ -329,15 +367,10 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             isFocusable = true
             isClickable = true
-            setOnClickListener {
-                if (slides.isNotEmpty()) {
-                    heroIndex = (heroIndex + 1) % slides.size
-                    showHeroSlide()
-                }
-            }
+            setOnClickListener { stepHero(1) }
         }
-        heroFrame.addView(btnPrev, FrameLayout.LayoutParams(dp(34), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START))
-        heroFrame.addView(btnNext, FrameLayout.LayoutParams(dp(34), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.END))
+        heroFrame.addView(btnPrev, FrameLayout.LayoutParams(dp(36), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START))
+        heroFrame.addView(btnNext, FrameLayout.LayoutParams(dp(36), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.END))
 
         dotsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -350,7 +383,7 @@ class MainActivity : AppCompatActivity() {
         )
         root.addView(heroFrame)
 
-        // === OTT RELEASES & QUICK RESUME (6 evenly-fitted rich cards) ===
+        // === OTT RELEASES & QUICK RESUME ===
         root.addView(sectionHeader("OTT Releases & Quick Resume"))
         val ottRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -381,7 +414,7 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(ottRow)
 
-        // === APPS ROW (6 evenly-fitted cards + All Apps button) ===
+        // === APPS ROW ===
         val appsHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -451,24 +484,34 @@ class MainActivity : AppCompatActivity() {
             val msm = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
             val comp = ComponentName(this, MediaNotificationListener::class.java)
             val sessions = msm.getActiveSessions(comp)
-            val playing = sessions.firstOrNull {
-                val st = it.playbackState?.state
-                st == PlaybackState.STATE_PLAYING
+            val activeStates = setOf(
+                PlaybackState.STATE_PLAYING,
+                PlaybackState.STATE_BUFFERING,
+                PlaybackState.STATE_CONNECTING,
+                PlaybackState.STATE_SKIPPING_TO_NEXT,
+                PlaybackState.STATE_SKIPPING_TO_PREVIOUS,
+                PlaybackState.STATE_PAUSED
+            )
+            val session = sessions.firstOrNull {
+                it.playbackState?.state == PlaybackState.STATE_PLAYING
+            } ?: sessions.firstOrNull {
+                it.playbackState?.state in activeStates
             }
-            if (playing != null) {
-                val meta = playing.metadata
+            if (session != null) {
+                val meta = session.metadata
                 val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
                     ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
                     ?: "Now Playing"
                 val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
                     ?: meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
-                    ?: playing.packageName.substringAfterLast('.')
-                if (title != mediaDismissedTrack) {
-                    mediaDismissedTrack = ""
-                    activeController = playing
+                    ?: session.packageName.substringAfterLast('.')
+                val isPaused = session.playbackState?.state == PlaybackState.STATE_PAUSED
+                if (title != mediaDismissedTrack || !isPaused) {
+                    if (title != mediaDismissedTrack) mediaDismissedTrack = ""
+                    activeController = session
                     tvMediaTitle.text = title
-                    tvMediaSub.text = "Now Playing • $artist"
-                    btnMediaPlay.text = "⏸"
+                    tvMediaSub.text = (if (isPaused) "Paused • " else "Now Playing • ") + artist
+                    btnMediaPlay.text = if (isPaused) "▶" else "⏸"
                     mediaBar.visibility = View.VISIBLE
                     return
                 }
@@ -487,6 +530,8 @@ class MainActivity : AppCompatActivity() {
                 slides = list
                 heroIndex = 0
                 showHeroSlide()
+                handler.removeCallbacks(heroAutoSlide)
+                handler.postDelayed(heroAutoSlide, 6_000L)
             }
         }
     }
