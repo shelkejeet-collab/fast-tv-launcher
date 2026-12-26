@@ -19,11 +19,11 @@ data class FeaturedItem(
 object TmdbHelper {
     private val pool = Executors.newSingleThreadExecutor()
 
-    private val FALLBACK_SLIDES = listOf(
+    private fun fallbackSlides(reason: String = ""): List<FeaturedItem> = listOf(
         FeaturedItem(
             badge = "NEW • UPCOMING",
             title = "नवीन मराठी व हिंदी चित्रपट",
-            meta = "ZEE5  •  JioHotstar  •  Netflix  •  Prime Video",
+            meta = if (reason.isNotEmpty()) reason else "ZEE5  •  JioHotstar  •  Netflix  •  Prime Video",
             providerName = "ZEE5",
             backdropUrl = "",
             ottKey = "ZEE5"
@@ -31,7 +31,7 @@ object TmdbHelper {
         FeaturedItem(
             badge = "NEW SERIES • OTT",
             title = "नवीन वेब सिरीज व शो",
-            meta = "Press OK to open OTT / Live TV",
+            meta = if (reason.isNotEmpty()) reason else "Press OK to open OTT / Live TV",
             providerName = "JioHotstar",
             backdropUrl = "",
             ottKey = "JioHotstar"
@@ -49,7 +49,7 @@ object TmdbHelper {
     fun fetchFeatured(langPref: String, onDone: (List<FeaturedItem>) -> Unit) {
         val key = BuildConfig.TMDB_API_KEY.trim()
         if (key.isEmpty()) {
-            onDone(FALLBACK_SLIDES)
+            onDone(fallbackSlides("TMDB_API_KEY empty (len=0) — GitHub Secret तपासा"))
             return
         }
         pool.execute {
@@ -58,21 +58,29 @@ object TmdbHelper {
                     "Marathi" -> "mr"
                     "Hindi" -> "hi"
                     "EN" -> "en"
-                    else -> "hi|mr"
+                    else -> "hi%7Cmr"
                 }
-                var list = queryMovies(key, origLang, 5)
-                if (list.size < 3 && origLang != "hi|mr") {
-                    val extra = queryMovies(key, "hi|mr", 5)
+                var list = queryDiscover(key, origLang, 5)
+                if (list.size < 3 && origLang != "hi%7Cmr") {
+                    val extra = queryDiscover(key, "hi%7Cmr", 5)
                     list = (list + extra).distinctBy { it.title }.take(5)
                 }
-                onDone(if (list.isNotEmpty()) list else FALLBACK_SLIDES)
-            } catch (_: Exception) {
-                onDone(FALLBACK_SLIDES)
+                if (list.isEmpty()) {
+                    list = queryTrending(key, 5)
+                }
+                if (list.isNotEmpty()) {
+                    onDone(list)
+                } else {
+                    onDone(fallbackSlides("TMDB returned 0 items (key len=${key.length})"))
+                }
+            } catch (e: Exception) {
+                val msg = "${e.javaClass.simpleName}: ${e.message?.take(55) ?: "error"}"
+                onDone(fallbackSlides("TMDB $msg"))
             }
         }
     }
 
-    // Fetches real HD posters for all 6 OTT cards in a single fast call
+    // Fetches real HD posters for all 6 OTT cards using clean trending endpoint
     fun fetchOttPosters(onDone: (Map<String, String>) -> Unit) {
         val key = BuildConfig.TMDB_API_KEY.trim()
         if (key.isEmpty()) {
@@ -81,10 +89,7 @@ object TmdbHelper {
         }
         pool.execute {
             try {
-                val url = "https://api.themoviedb.org/3/discover/movie" +
-                    "?api_key=$key&region=IN&sort_by=popularity.desc" +
-                    "&primary_release_date.gte=2024-06-01" +
-                    "&with_original_language=hi|mr|en&page=1"
+                val url = "https://api.themoviedb.org/3/trending/all/week?api_key=$key"
                 val json = JSONObject(WeatherNewsHelper.httpGet(url, 12_000))
                 val results = json.optJSONArray("results")
                 val imgs = mutableListOf<String>()
@@ -101,14 +106,13 @@ object TmdbHelper {
                         if (picked.isNotEmpty()) {
                             imgs.add("https://image.tmdb.org/t/p/w500$picked")
                         }
-                        if (imgs.size >= 12) break
+                        if (imgs.size >= 15) break
                     }
                 }
                 val keys = listOf("ZEE5", "Hotstar", "Netflix", "Prime", "SmartTube", "Live News")
                 val map = mutableMapOf<String, String>()
                 keys.forEachIndexed { idx, cardKey ->
-                    val pickIdx = idx + 3 // different from Hero Banner's top 3 slides!
-                    val imgUrl = imgs.getOrNull(pickIdx) ?: imgs.getOrNull(idx)
+                    val imgUrl = imgs.getOrNull(idx + 5) ?: imgs.getOrNull(idx)
                     if (!imgUrl.isNullOrEmpty()) map[cardKey] = imgUrl
                 }
                 onDone(map)
@@ -118,19 +122,28 @@ object TmdbHelper {
         }
     }
 
-    private fun queryMovies(key: String, origLang: String, maxCount: Int): List<FeaturedItem> {
+    private fun queryDiscover(key: String, origLangEncoded: String, maxCount: Int): List<FeaturedItem> {
         val url = "https://api.themoviedb.org/3/discover/movie" +
             "?api_key=$key&region=IN&sort_by=popularity.desc" +
             "&primary_release_date.gte=2025-01-01" +
             "&primary_release_date.lte=2027-06-30" +
-            "&with_original_language=$origLang&page=1"
-        val json = JSONObject(WeatherNewsHelper.httpGet(url, 12_000))
+            "&with_original_language=$origLangEncoded&page=1"
+        return parseMovieList(WeatherNewsHelper.httpGet(url, 12_000), key, maxCount)
+    }
+
+    private fun queryTrending(key: String, maxCount: Int): List<FeaturedItem> {
+        val url = "https://api.themoviedb.org/3/trending/movie/week?api_key=$key"
+        return parseMovieList(WeatherNewsHelper.httpGet(url, 12_000), key, maxCount)
+    }
+
+    private fun parseMovieList(body: String, key: String, maxCount: Int): List<FeaturedItem> {
+        val json = JSONObject(body)
         val results = json.optJSONArray("results") ?: return emptyList()
         val list = mutableListOf<FeaturedItem>()
         for (i in 0 until results.length()) {
             if (list.size >= maxCount) break
             val obj = results.getJSONObject(i)
-            val title = obj.optString("title")
+            val title = obj.optString("title").ifEmpty { obj.optString("name") }
             if (title.isEmpty()) continue
             val backdrop = obj.optString("backdrop_path", "")
             val poster = obj.optString("poster_path", "")
@@ -141,7 +154,7 @@ object TmdbHelper {
             }
             if (imagePath.isEmpty()) continue
 
-            val release = obj.optString("release_date", "")
+            val release = obj.optString("release_date", obj.optString("first_air_date", ""))
             val rating = obj.optDouble("vote_average", 0.0)
             val id = obj.optInt("id", -1)
             val provider = if (id > 0) fetchInProvider(id, key) else "OTT"
@@ -195,6 +208,7 @@ object TmdbHelper {
                 val conn = URL(urlStr).openConnection() as HttpURLConnection
                 conn.connectTimeout = 8000
                 conn.readTimeout = 8000
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android TV)")
                 val bmp = conn.inputStream.use { BitmapFactory.decodeStream(it) }
                 conn.disconnect()
                 onDone(bmp)
