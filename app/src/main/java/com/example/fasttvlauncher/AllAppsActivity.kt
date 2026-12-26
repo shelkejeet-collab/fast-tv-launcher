@@ -1,12 +1,20 @@
 package com.example.fasttvlauncher
 
 import android.app.Dialog
+import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -21,6 +29,7 @@ import android.view.View
 import android.view.Window
 import android.view.WindowManager
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -34,37 +43,44 @@ import java.util.Locale
 
 class AllAppsActivity : AppCompatActivity() {
 
-    private val cols = 6
     private lateinit var grid: GridLayout
+    private lateinit var ivNetIcon: ImageView
+    private lateinit var ivVpnIcon: ImageView
     private lateinit var tvClock: TextView
     private lateinit var tvWeather: TextView
     private lateinit var tvFooter: TextView
-    private var allApps: List<InstalledApp> = emptyList()
+
+    private var currentList: MutableList<InstalledApp> = mutableListOf()
     private var queryText = ""
     private var movingPkg: String? = null
+    private var currentNetMode = -1
     private val handler = Handler(Looper.getMainLooper())
+    private val cols = 6
 
     private val clockTick = object : Runnable {
         override fun run() {
             val now = Date()
-            tvClock.text = SimpleDateFormat("hh:mm a", Locale.ENGLISH).format(now)
-            handler.postDelayed(this, 10_000L)
+            val timeStr = SimpleDateFormat("hh:mm a", Locale.ENGLISH).format(now)
+            val dateStr = SimpleDateFormat("EEE, dd MMM", Locale.ENGLISH).format(now)
+            tvClock.text = "$timeStr  |  $dateStr"
+            updateNetworkAndVpnIcons()
+            handler.postDelayed(this, 4_000L)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        allApps = AppUtils.getInstalledLaunchableApps(this)
         setContentView(buildUi())
-        renderGrid()
+        reloadApps()
         WeatherNewsHelper.fetchWeather { w -> runOnUiThread { tvWeather.text = w } }
     }
 
     override fun onResume() {
         super.onResume()
-        allApps = AppUtils.getInstalledLaunchableApps(this)
-        renderGrid()
         OverlayWidgetService.setLauncherVisible(this, true)
+        reloadApps()
+        updateNetworkAndVpnIcons()
+        handler.removeCallbacks(clockTick)
         handler.post(clockTick)
     }
 
@@ -74,93 +90,91 @@ class AllAppsActivity : AppCompatActivity() {
         super.onPause()
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val pkg = movingPkg
-        if (pkg != null && event.action == KeyEvent.ACTION_DOWN) {
-            val list = orderedVisibleApps().map { it.packageName }.toMutableList()
-            val idx = list.indexOf(pkg)
-            if (idx >= 0) {
-                val target = when (event.keyCode) {
-                    KeyEvent.KEYCODE_DPAD_LEFT -> (idx - 1).coerceAtLeast(0)
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> (idx + 1).coerceAtMost(list.lastIndex)
-                    KeyEvent.KEYCODE_DPAD_UP -> (idx - cols).coerceAtLeast(0)
-                    KeyEvent.KEYCODE_DPAD_DOWN -> (idx + cols).coerceAtMost(list.lastIndex)
-                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BACK -> {
-                        movingPkg = null
-                        tvFooter.text = "OK लाँग-प्रेस करा: Move / Hide / App Info / Uninstall  •  BACK: Home"
-                        renderGrid()
-                        Toast.makeText(this, "नवीन जागा सेव्ह झाली", Toast.LENGTH_SHORT).show()
-                        return true
-                    }
-                    else -> return super.dispatchKeyEvent(event)
-                }
-                if (target != idx) {
-                    list.removeAt(idx)
-                    list.add(target, pkg)
-                    Prefs.setAppOrder(this, list)
-                    renderGrid()
-                }
-                return true
-            }
-        }
-        return super.dispatchKeyEvent(event)
-    }
-
     private fun buildUi(): View {
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0A1320"))
-            setPadding(dp(24), dp(18), dp(24), dp(14))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(
+                    Color.parseColor("#0B1424"),
+                    Color.parseColor("#070D17"),
+                    Color.parseColor("#060A12")
+                )
+            )
+            setPadding(dp(24), dp(14), dp(24), dp(12))
         }
 
+        // === TOP BAR: Matching Crisp White Vector Icons ===
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(14))
+            setPadding(0, 0, 0, dp(12))
         }
-        topBar.addView(makePill("📶") { AppUtils.openSystemSettings(this, Settings.ACTION_WIFI_SETTINGS) })
-        topBar.addView(makePill("ᛒ") { AppUtils.openSystemSettings(this, Settings.ACTION_BLUETOOTH_SETTINGS) })
-        topBar.addView(makePill("⚙") { startActivity(Intent(this, SettingsActivity::class.java)) })
-        topBar.addView(makePill("📺 TV / Input") { AppUtils.showTvInputDialog(this) })
-        topBar.addView(makePill("↻") {
-            allApps = AppUtils.getInstalledLaunchableApps(this)
-            renderGrid()
+
+        val netBtn = makeVectorIconButton(drawWifiIcon(offline = false)) {
+            AppUtils.openSystemSettings(this, Settings.ACTION_WIFI_SETTINGS)
+        }
+        ivNetIcon = netBtn.getChildAt(0) as ImageView
+        topBar.addView(netBtn)
+
+        val vpnBtn = makeVectorIconButton(drawVpnShieldIcon()) {
+            AppUtils.openSystemSettings(this, Settings.ACTION_VPN_SETTINGS)
+        }
+        ivVpnIcon = vpnBtn.getChildAt(0) as ImageView
+        vpnBtn.visibility = View.GONE
+        topBar.addView(vpnBtn)
+
+        topBar.addView(makeVectorIconButton(drawBluetoothIcon()) {
+            AppUtils.openSystemSettings(this, Settings.ACTION_BLUETOOTH_SETTINGS)
+        })
+        topBar.addView(makeVectorIconButton(drawTvIcon()) {
+            startActivity(Intent(this, IptvActivity::class.java))
+        })
+        topBar.addView(makeVectorIconButton(drawGearIcon()) {
+            showQuickSettingsPopup()
+        })
+        topBar.addView(makeVectorIconButton(drawRefreshIcon()) {
+            reloadApps()
+            updateNetworkAndVpnIcons()
+            WeatherNewsHelper.fetchWeather { w -> runOnUiThread { tvWeather.text = w } }
         })
 
-        val centerSpacer = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        centerSpacer.addView(makePill("♪ SmartTube / Media") { AppUtils.launchSmartTubeOrYouTube(this) })
-        topBar.addView(centerSpacer, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val spacer = View(this)
+        topBar.addView(spacer, LinearLayout.LayoutParams(0, 1, 1f))
 
         tvClock = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 15f
+            setTextColor(Color.parseColor("#F1F5F9"))
+            textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, 0, dp(10), 0)
+            isSingleLine = true
         }
         tvWeather = TextView(this).apply {
             setTextColor(Color.parseColor("#CBD5E1"))
             textSize = 13f
+            isSingleLine = true
             text = "⛅ Shevgaon"
+            setPadding(dp(14), 0, 0, 0)
         }
         topBar.addView(tvClock)
         topBar.addView(tvWeather)
         outer.addView(topBar)
 
-        // Clean header: ← Home | All Apps | Search apps... (no Z-A / Hidden clutter!)
+        // === CLEAN SUB-HEADER (NO Z-A / NO Hidden pills!) ===
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, dp(12))
         }
         header.addView(makePill("← Home") { finish() })
+
         val title = TextView(this).apply {
             text = "All Apps"
             setTextColor(Color.WHITE)
             textSize = 21f
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(12), 0, dp(16), 0)
+            setPadding(dp(12), 0, dp(18), 0)
         }
-        header.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(title)
 
         val etSearch = EditText(this).apply {
             hint = "Search apps..."
@@ -168,13 +182,17 @@ class AllAppsActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
             textSize = 13f
             setSingleLine(true)
-            setBackgroundResource(R.drawable.bg_app_card)
-            setPadding(dp(14), dp(6), dp(14), dp(6))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#131E30"))
+                setStroke(dp(1), Color.parseColor("#2A3D58"))
+                cornerRadius = dp(10).toFloat()
+            }
+            setPadding(dp(12), dp(7), dp(12), dp(7))
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                     queryText = s?.toString().orEmpty()
-                    renderGrid()
+                    renderGrid(focusPkg = null)
                 }
                 override fun afterTextChanged(s: Editable?) {}
             })
@@ -182,6 +200,7 @@ class AllAppsActivity : AppCompatActivity() {
         header.addView(etSearch, LinearLayout.LayoutParams(dp(240), LinearLayout.LayoutParams.WRAP_CONTENT))
         outer.addView(header)
 
+        // === 6-COLUMN APP GRID ===
         val scroll = ScrollView(this)
         grid = GridLayout(this).apply {
             columnCount = cols
@@ -192,7 +211,7 @@ class AllAppsActivity : AppCompatActivity() {
 
         tvFooter = TextView(this).apply {
             text = "OK लाँग-प्रेस करा: Move / Hide / App Info / Uninstall  •  BACK: Home"
-            setTextColor(Color.parseColor("#64748B"))
+            setTextColor(Color.parseColor("#94A3B8"))
             textSize = 12f
             gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, 0)
@@ -201,62 +220,57 @@ class AllAppsActivity : AppCompatActivity() {
         return outer
     }
 
-    private fun orderedVisibleApps(): List<InstalledApp> {
+    private fun reloadApps() {
         val hidden = Prefs.getHiddenPackages(this)
-        val visible = allApps.filter { !hidden.contains(it.packageName) }
-        val customOrder = Prefs.getAppOrder(this)
-        return if (customOrder.isEmpty()) {
-            visible.sortedBy { it.label.lowercase() }
-        } else {
-            visible.sortedWith(compareBy<InstalledApp>(
-                { val idx = customOrder.indexOf(it.packageName); if (idx >= 0) idx else Int.MAX_VALUE },
-                { it.label.lowercase() }
-            ))
-        }
+        val order = Prefs.getAppOrder(this)
+        val all = AppUtils.getInstalledLaunchableApps(this).filterNot { it.packageName in hidden }
+        currentList = all.sortedWith(compareBy<InstalledApp> {
+            val idx = order.indexOf(it.packageName)
+            if (idx >= 0) idx else Int.MAX_VALUE
+        }.thenBy { it.label.lowercase() }).toMutableList()
+        renderGrid(focusPkg = movingPkg)
     }
 
-    private fun renderGrid() {
+    private fun renderGrid(focusPkg: String?) {
         grid.removeAllViews()
         val pm = packageManager
-        val filtered = orderedVisibleApps()
-            .filter { queryText.isBlank() || it.label.contains(queryText, ignoreCase = true) }
+        val display = if (queryText.isBlank()) currentList
+        else currentList.filter { it.label.contains(queryText, ignoreCase = true) }
 
         var viewToFocus: View? = null
-        filtered.forEach { app ->
-            val isMoving = (app.packageName == movingPkg)
+        display.forEach { app ->
+            val isMoving = app.packageName == movingPkg
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = if (isMoving) {
-                    GradientDrawable().apply {
-                        setColor(Color.parseColor("#0284C7"))
-                        setStroke(dp(3), Color.parseColor("#FACC15"))
-                        cornerRadius = dp(12).toFloat()
-                    }
-                } else {
-                    resources.getDrawable(R.drawable.bg_app_card, theme)
-                }
+                background = makeAppCardDrawable(isMoving)
                 setPadding(dp(10), dp(12), dp(10), dp(12))
                 isFocusable = true
                 isClickable = true
+                isLongClickable = true
                 setOnClickListener {
-                    if (movingPkg == null) {
+                    if (movingPkg != null) {
+                        saveAndExitMoveMode()
+                    } else {
                         AppUtils.launchPackage(this@AllAppsActivity, app.packageName)
                     }
                 }
                 setOnLongClickListener {
-                    if (movingPkg == null) showAtvStyleMenu(app)
+                    if (movingPkg == null) {
+                        showAtvOptionsPanel(app)
+                    }
                     true
                 }
             }
-            if (isMoving) viewToFocus = card
-
             val iv = ImageView(this).apply {
-                try { setImageDrawable(pm.getApplicationIcon(app.packageName)) } catch (_: Exception) {}
+                try {
+                    setImageDrawable(pm.getApplicationIcon(app.packageName))
+                } catch (_: Exception) {
+                }
             }
             val tv = TextView(this).apply {
-                text = (if (isMoving) "✥ " else "") + app.label
-                setTextColor(Color.WHITE)
+                text = app.label
+                setTextColor(if (isMoving) Color.parseColor("#FEF08A") else Color.WHITE)
                 textSize = 12f
                 typeface = if (isMoving) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 maxLines = 2
@@ -273,133 +287,178 @@ class AllAppsActivity : AppCompatActivity() {
                 setMargins(dp(5), dp(5), dp(5), dp(5))
             }
             grid.addView(card, glp)
+            if (focusPkg != null && app.packageName == focusPkg) {
+                viewToFocus = card
+            }
         }
         viewToFocus?.post { viewToFocus?.requestFocus() }
     }
 
-    // === ATV LAUNCHER STYLE RIGHT-SIDE OPTIONS PANEL ===
-    private fun showAtvStyleMenu(app: InstalledApp) {
+    // === 4-DIRECTION (360°) MOVE MODE ===
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val pkg = movingPkg
+        if (pkg != null && event.action == KeyEvent.ACTION_DOWN) {
+            val idx = currentList.indexOfFirst { it.packageName == pkg }
+            if (idx >= 0) {
+                val target = when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> if (idx > 0) idx - 1 else idx
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> if (idx < currentList.lastIndex) idx + 1 else idx
+                    KeyEvent.KEYCODE_DPAD_UP -> if (idx - cols >= 0) idx - cols else idx
+                    KeyEvent.KEYCODE_DPAD_DOWN -> if (idx + cols <= currentList.lastIndex) idx + cols else idx
+                    KeyEvent.KEYCODE_DPAD_CENTER,
+                    KeyEvent.KEYCODE_ENTER,
+                    KeyEvent.KEYCODE_BACK -> {
+                        saveAndExitMoveMode()
+                        return true
+                    }
+                    else -> return super.dispatchKeyEvent(event)
+                }
+                if (target != idx) {
+                    val item = currentList.removeAt(idx)
+                    currentList.add(target, item)
+                    renderGrid(focusPkg = pkg)
+                }
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun saveAndExitMoveMode() {
+        val savedPkg = movingPkg
+        movingPkg = null
+        Prefs.setAppOrder(this, currentList.map { it.packageName })
+        tvFooter.text = "OK लाँग-प्रेस करा: Move / Hide / App Info / Uninstall  •  BACK: Home"
+        tvFooter.setTextColor(Color.parseColor("#94A3B8"))
+        Toast.makeText(this, "अ‍ॅपची जागा सेव्ह झाली!", Toast.LENGTH_SHORT).show()
+        renderGrid(focusPkg = savedPkg)
+    }
+
+    // === ATV LAUNCHER-STYLE RIGHT-SIDE OPTIONS PANEL (CRISP CONTRAST!) ===
+    private fun showAtvOptionsPanel(app: InstalledApp) {
         val dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(22), dp(18), dp(18))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(
-                    Color.parseColor("#F018273B"),
-                    Color.parseColor("#F50D1726")
-                )
-            ).apply {
-                setStroke(dp(1), Color.parseColor("#334155"))
+            setPadding(dp(20), dp(22), dp(20), dp(20))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F2111D35"))
+                setStroke(dp(1), Color.parseColor("#475569"))
+                cornerRadius = 0f
             }
         }
 
-        val header = LinearLayout(this).apply {
+        // Header: App icon + Name + Version
+        val hdr = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(14))
+            setPadding(0, 0, 0, dp(20))
         }
         val ivIcon = ImageView(this).apply {
-            try { setImageDrawable(packageManager.getApplicationIcon(app.packageName)) } catch (_: Exception) {}
-        }
-        val verName = try {
-            val pi = packageManager.getPackageInfo(app.packageName, 0)
-            "v${pi.versionName ?: "1.0"}"
-        } catch (_: Exception) {
-            ""
+            try {
+                setImageDrawable(packageManager.getApplicationIcon(app.packageName))
+            } catch (_: Exception) {
+            }
         }
         val titleCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), 0, 0, 0)
         }
-        titleCol.addView(TextView(this).apply {
+        val tvName = TextView(this).apply {
             text = app.label
             setTextColor(Color.WHITE)
-            textSize = 17f
+            textSize = 16f
             typeface = Typeface.DEFAULT_BOLD
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-        })
-        if (verName.isNotEmpty()) {
-            titleCol.addView(TextView(this).apply {
-                text = verName
-                setTextColor(Color.parseColor("#94A3B8"))
-                textSize = 12f
-            })
         }
-        header.addView(ivIcon, LinearLayout.LayoutParams(dp(44), dp(44)))
-        header.addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        panel.addView(header)
-
-        val divider = View(this).apply {
-            setBackgroundColor(Color.parseColor("#334155"))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
-                bottomMargin = dp(10)
-            }
+        val versionName = try {
+            packageManager.getPackageInfo(app.packageName, 0).versionName ?: ""
+        } catch (_: Exception) {
+            ""
         }
-        panel.addView(divider)
+        val tvVer = TextView(this).apply {
+            text = if (versionName.isNotEmpty()) "v$versionName" else app.packageName
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 11f
+            maxLines = 1
+        }
+        titleCol.addView(tvName)
+        titleCol.addView(tvVer)
+        hdr.addView(ivIcon, LinearLayout.LayoutParams(dp(44), dp(44)))
+        hdr.addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        panel.addView(hdr)
 
-        val btnMove = makeMenuItem("✥   Move (↑ ↓ ← →)") {
+        val btnMove = makePanelOption("Move (↑ ↓ ← →)") {
             dialog.dismiss()
-            if (queryText.isNotEmpty()) {
-                queryText = ""
+            if (queryText.isNotBlank()) {
+                Toast.makeText(this, "Move साठी आधी Search रिकामा करा", Toast.LENGTH_SHORT).show()
+                return@makePanelOption
             }
             movingPkg = app.packageName
-            tvFooter.text = "MOVE MODE: रिमोटने ↑ ↓ ← → सरकवा आणि OK दाबून सेव्ह करा!"
-            renderGrid()
+            tvFooter.text = "MOVE MODE: ↑ ↓ ← → दाबून अ‍ॅप हलवा  •  OK किंवा BACK दाबून सेव्ह करा"
+            tvFooter.setTextColor(Color.parseColor("#FACC15"))
+            renderGrid(focusPkg = app.packageName)
         }
         panel.addView(btnMove)
 
-        panel.addView(makeMenuItem("Hide") {
+        panel.addView(makePanelOption("Hide") {
+            dialog.dismiss()
             Prefs.hidePackage(this, app.packageName)
-            Toast.makeText(this, "${app.label} लपवले (Settings मध्ये Unhide करा)", Toast.LENGTH_SHORT).show()
-            renderGrid()
-            dialog.dismiss()
+            Toast.makeText(this, "${app.label} लपवले (Settings → Manage Hidden Apps)", Toast.LENGTH_SHORT).show()
+            reloadApps()
         })
 
-        panel.addView(makeMenuItem("ℹ   App Info") {
+        panel.addView(makePanelOption("App Info") {
             dialog.dismiss()
             try {
-                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                    data = Uri.parse("package:${app.packageName}")
-                })
-            } catch (_: Exception) {}
+                startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                        .setData(Uri.parse("package:${app.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (_: Exception) {
+            }
         })
 
-        panel.addView(makeMenuItem("✕   Uninstall") {
+        panel.addView(makePanelOption("Uninstall") {
             dialog.dismiss()
             try {
-                startActivity(Intent(Intent.ACTION_DELETE).apply {
-                    data = Uri.parse("package:${app.packageName}")
-                })
-            } catch (_: Exception) {}
+                startActivity(
+                    Intent(Intent.ACTION_DELETE)
+                        .setData(Uri.parse("package:${app.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (_: Exception) {
+            }
         })
 
         dialog.setContentView(panel)
         dialog.window?.apply {
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            setGravity(Gravity.END)
+            setGravity(Gravity.END or Gravity.CENTER_VERTICAL)
             setLayout(dp(270), WindowManager.LayoutParams.MATCH_PARENT)
-            setDimAmount(0.45f)
         }
         dialog.show()
         btnMove.requestFocus()
     }
 
-    private fun makeMenuItem(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
+    private fun makePanelOption(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
         text = label
         setTextColor(Color.WHITE)
-        textSize = 15f
+        textSize = 14f
         typeface = Typeface.DEFAULT_BOLD
-        setPadding(dp(16), dp(12), dp(16), dp(12))
+        gravity = Gravity.CENTER_VERTICAL
         isFocusable = true
         isClickable = true
+        setPadding(dp(16), dp(14), dp(16), dp(14))
         background = StateListDrawable().apply {
             addState(
                 intArrayOf(android.R.attr.state_focused),
                 GradientDrawable().apply {
-                    setColor(Color.parseColor("#38BDF8"))
+                    setColor(Color.parseColor("#2563EB"))
+                    setStroke(dp(2), Color.parseColor("#93C5FD"))
                     cornerRadius = dp(10).toFloat()
                 }
             )
@@ -411,21 +470,355 @@ class AllAppsActivity : AppCompatActivity() {
                 }
             )
         }
-        setOnClickListener { onClick() }
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(4) }
+        ).apply { bottomMargin = dp(6) }
+        setOnClickListener { onClick() }
+    }
+
+    // === QUICK SETTINGS POPUP (Launcher Settings + Android Settings) ===
+    private fun showQuickSettingsPopup() {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(14), dp(18), dp(18))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#EB16233E"))
+                setStroke(dp(1), Color.parseColor("#475569"))
+                cornerRadius = dp(16).toFloat()
+            }
+        }
+
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(12))
+        }
+        val hdrIcon = ImageView(this).apply {
+            setImageBitmap(drawGearIcon(Color.parseColor("#38BDF8")))
+            layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(8) }
+        }
+        val hdrTitle = TextView(this).apply {
+            text = "Quick Settings"
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        headerRow.addView(hdrIcon)
+        headerRow.addView(hdrTitle)
+        box.addView(headerRow)
+
+        val cardsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val launcherCard = makeQuickSettingTile(drawLauncherIcon(), "Launcher\nSettings") {
+            dialog.dismiss()
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
+        val androidCard = makeQuickSettingTile(drawAndroidIcon(), "Android\nSettings") {
+            dialog.dismiss()
+            AppUtils.openSystemSettings(this, Settings.ACTION_SETTINGS)
+        }
+        cardsRow.addView(launcherCard, LinearLayout.LayoutParams(dp(145), dp(115)).apply { marginEnd = dp(12) })
+        cardsRow.addView(androidCard, LinearLayout.LayoutParams(dp(145), dp(115)))
+        box.addView(cardsRow)
+
+        dialog.setContentView(box)
+        dialog.window?.apply {
+            setGravity(Gravity.TOP or Gravity.START)
+            val lp = attributes
+            lp.x = dp(24)
+            lp.y = dp(56)
+            lp.width = WindowManager.LayoutParams.WRAP_CONTENT
+            lp.height = WindowManager.LayoutParams.WRAP_CONTENT
+            attributes = lp
+        }
+        dialog.show()
+        launcherCard.requestFocus()
+    }
+
+    private fun makeQuickSettingTile(iconBmp: Bitmap, label: String, onClick: () -> Unit): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            isFocusable = true
+            isClickable = true
+            setPadding(dp(12), dp(14), dp(12), dp(12))
+            background = StateListDrawable().apply {
+                addState(
+                    intArrayOf(android.R.attr.state_focused),
+                    GradientDrawable().apply {
+                        setColor(Color.parseColor("#2563EB"))
+                        setStroke(dp(2), Color.parseColor("#93C5FD"))
+                        cornerRadius = dp(14).toFloat()
+                    }
+                )
+                addState(
+                    intArrayOf(),
+                    GradientDrawable().apply {
+                        setColor(Color.parseColor("#334155"))
+                        setStroke(dp(1), Color.parseColor("#475569"))
+                        cornerRadius = dp(14).toFloat()
+                    }
+                )
+            }
+            val iv = ImageView(this@AllAppsActivity).apply {
+                setImageBitmap(iconBmp)
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { bottomMargin = dp(10) }
+            }
+            val tv = TextView(this@AllAppsActivity).apply {
+                text = label
+                setTextColor(Color.WHITE)
+                textSize = 13f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+            }
+            addView(iv)
+            addView(tv)
+            setOnClickListener { onClick() }
+        }
+
+    // === DYNAMIC NETWORK (RJ45 vs Wi-Fi) & VPN DETECTION ===
+    private fun updateNetworkAndVpnIcons() {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            var hasEthernet = false
+            var hasWifi = false
+            var hasVpn = false
+
+            @Suppress("DEPRECATION")
+            val networks = cm.allNetworks
+            for (net in networks) {
+                val caps = cm.getNetworkCapabilities(net) ?: continue
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) hasVpn = true
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) hasEthernet = true
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) hasWifi = true
+            }
+            cm.activeNetwork?.let { active ->
+                cm.getNetworkCapabilities(active)?.let { caps ->
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) hasVpn = true
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) hasEthernet = true
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) hasWifi = true
+                }
+            }
+
+            val newMode = when {
+                hasEthernet -> 2
+                hasWifi -> 1
+                else -> 0
+            }
+            if (newMode != currentNetMode) {
+                currentNetMode = newMode
+                ivNetIcon.setImageBitmap(
+                    when (newMode) {
+                        2 -> drawEthernetIcon()
+                        1 -> drawWifiIcon(offline = false)
+                        else -> drawWifiIcon(offline = true)
+                    }
+                )
+            }
+            (ivVpnIcon.parent as? View)?.visibility = if (hasVpn) View.VISIBLE else View.GONE
+        } catch (_: Exception) {
+        }
+    }
+
+    // === WHITE VECTOR ICON DRAWING HELPERS ===
+    private fun makeVectorIconButton(bmp: Bitmap, onClick: () -> Unit): FrameLayout {
+        val wrap = FrameLayout(this).apply {
+            isFocusable = true
+            isClickable = true
+            background = StateListDrawable().apply {
+                addState(
+                    intArrayOf(android.R.attr.state_focused),
+                    GradientDrawable().apply {
+                        setColor(Color.parseColor("#4438BDF8"))
+                        setStroke(dp(1), Color.parseColor("#7DD3FC"))
+                        cornerRadius = dp(18).toFloat()
+                    }
+                )
+                addState(intArrayOf(), GradientDrawable().apply { setColor(Color.TRANSPARENT) })
+            }
+            setOnClickListener { onClick() }
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(6) }
+        }
+        val iv = ImageView(this).apply {
+            setImageBitmap(bmp)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        wrap.addView(iv, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+        return wrap
+    }
+
+    private fun newIconCanvas(): Pair<Bitmap, Canvas> {
+        val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        return bmp to Canvas(bmp)
+    }
+
+    private fun strokePaint(color: Int = Color.WHITE, width: Float = 4.6f) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color
+        style = Paint.Style.STROKE
+        strokeWidth = width
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private fun fillPaint(color: Int = Color.WHITE) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color
+        style = Paint.Style.FILL
+    }
+
+    private fun drawWifiIcon(offline: Boolean): Bitmap {
+        val (bmp, c) = newIconCanvas()
+        val p = strokePaint(if (offline) Color.parseColor("#94A3B8") else Color.WHITE, 4.8f)
+        c.drawArc(RectF(6f, 14f, 58f, 66f), 225f, 90f, false, p)
+        c.drawArc(RectF(15f, 24f, 49f, 58f), 225f, 90f, false, p)
+        c.drawArc(RectF(23f, 34f, 41f, 52f), 225f, 90f, false, p)
+        c.drawCircle(32f, 48f, 3.8f, fillPaint(if (offline) Color.parseColor("#94A3B8") else Color.WHITE))
+        if (offline) c.drawLine(12f, 12f, 52f, 52f, strokePaint(Color.parseColor("#EF4444"), 4.6f))
+        return bmp
+    }
+
+    private fun drawEthernetIcon(): Bitmap {
+        val (bmp, c) = newIconCanvas()
+        val p = strokePaint(Color.WHITE, 4.2f)
+        val path = Path().apply {
+            moveTo(14f, 12f); lineTo(50f, 12f); lineTo(50f, 42f); lineTo(41f, 42f)
+            lineTo(41f, 50f); lineTo(23f, 50f); lineTo(23f, 42f); lineTo(14f, 42f); close()
+        }
+        c.drawPath(path, p)
+        c.drawLine(23f, 18f, 23f, 28f, strokePaint(Color.WHITE, 3.2f))
+        c.drawLine(29f, 18f, 29f, 28f, strokePaint(Color.WHITE, 3.2f))
+        c.drawLine(35f, 18f, 35f, 28f, strokePaint(Color.WHITE, 3.2f))
+        c.drawLine(41f, 18f, 41f, 28f, strokePaint(Color.WHITE, 3.2f))
+        return bmp
+    }
+
+    private fun drawVpnShieldIcon(): Bitmap {
+        val (bmp, c) = newIconCanvas()
+        val p = strokePaint(Color.WHITE, 4.4f)
+        val path = Path().apply {
+            moveTo(32f, 8f); lineTo(52f, 16f); lineTo(52f, 31f)
+            quadTo(52f, 47f, 32f, 56f); quadTo(12f, 47f, 12f, 31f); lineTo(12f, 16f); close()
+        }
+        c.drawPath(path, p)
+        val chk = Path().apply { moveTo(22f, 32f); lineTo(29f, 39f); lineTo(43f, 24f) }
+        c.drawPath(chk, strokePaint(Color.parseColor("#38BDF8"), 4.6f))
+        return bmp
+    }
+
+    private fun drawBluetoothIcon(): Bitmap {
+        val (bmp, c) = newIconCanvas()
+        val p = strokePaint(Color.WHITE, 4.4f)
+        val path = Path().apply {
+            moveTo(19f, 20f); lineTo(44f, 42f); lineTo(31f, 54f)
+            lineTo(31f, 10f); lineTo(44f, 22f); lineTo(19f, 44f)
+        }
+        c.drawPath(path, p)
+        return bmp
+    }
+
+    private fun drawTvIcon(): Bitmap {
+        val (bmp, c) = newIconCanvas()
+        val p = strokePaint(Color.WHITE, 4.2f)
+        c.drawRoundRect(RectF(8f, 16f, 56f, 46f), 6f, 6f, p)
+        c.drawLine(22f, 52f, 42f, 52f, p)
+        c.drawLine(32f, 46f, 32f, 52f, p)
+        val tri = Path().apply { moveTo(28f, 25f); lineTo(28f, 37f); lineTo(39f, 31f); close() }
+        c.drawPath(tri, fillPaint(Color.WHITE))
+        return bmp
+    }
+
+    private fun drawGearIcon(color: Int = Color.WHITE): Bitmap {
+        val (bmp, c) = newIconCanvas()
+        val p = strokePaint(color, 4.4f)
+        c.drawCircle(32f, 32f, 11f, p)
+        for (i in 0 until 8) {
+            val angle = Math.toRadians(i * 45.0)
+            c.drawLine(
+                (32 + Math.cos(angle) * 16).toFloat(),
+                (32 + Math.sin(angle) * 16).toFloat(),
+                (32 + Math.cos(angle) * 23).toFloat(),
+                (32 + Math.sin(angle) * 23).toFloat(),
+                strokePaint(color, 6.2f)
+            )
+        }
+        return bmp
+    }
+
+    private fun drawRefreshIcon(): Bitmap {
+        val (bmp, c) = newIconCanvas()
+        val p = strokePaint(Color.WHITE, 4.6f)
+        c.drawArc(RectF(12f, 12f, 52f, 52f), 25f, 300f, false, p)
+        val arrow = Path().apply { moveTo(44f, 10f); lineTo(52f, 22f); lineTo(39f, 22f) }
+        c.drawPath(arrow, p)
+        return bmp
+    }
+
+    private fun drawLauncherIcon(): Bitmap {
+        val (bmp, c) = newIconCanvas()
+        val path = Path().apply { moveTo(12f, 52f); lineTo(32f, 12f); lineTo(52f, 52f); moveTo(20f, 39f); lineTo(44f, 39f) }
+        c.drawPath(path, strokePaint(Color.WHITE, 4.8f))
+        return bmp
+    }
+
+    private fun drawAndroidIcon(): Bitmap {
+        val (bmp, c) = newIconCanvas()
+        val p = strokePaint(Color.WHITE, 4.2f)
+        c.drawArc(RectF(14f, 22f, 50f, 58f), 180f, 180f, false, p)
+        c.drawLine(14f, 40f, 50f, 40f, p)
+        c.drawLine(22f, 24f, 16f, 14f, p)
+        c.drawLine(42f, 24f, 48f, 14f, p)
+        c.drawCircle(25f, 32f, 2.5f, fillPaint(Color.WHITE))
+        c.drawCircle(39f, 32f, 2.5f, fillPaint(Color.WHITE))
+        return bmp
+    }
+
+    private fun makeAppCardDrawable(isMoving: Boolean): StateListDrawable = StateListDrawable().apply {
+        addState(
+            intArrayOf(android.R.attr.state_focused),
+            GradientDrawable().apply {
+                setColor(Color.parseColor(if (isMoving) "#3F2E05" else "#1A2D4A"))
+                setStroke(dp(2), Color.parseColor(if (isMoving) "#FACC15" else "#38BDF8"))
+                cornerRadius = dp(12).toFloat()
+            }
+        )
+        addState(
+            intArrayOf(),
+            GradientDrawable().apply {
+                setColor(Color.parseColor(if (isMoving) "#2E2206" else "#131E30"))
+                setStroke(dp(if (isMoving) 2 else 1), Color.parseColor(if (isMoving) "#FACC15" else "#22324A"))
+                cornerRadius = dp(12).toFloat()
+            }
+        )
     }
 
     private fun makePill(text: String, onClick: () -> Unit): TextView = TextView(this).apply {
         this.text = text
         setTextColor(Color.WHITE)
         textSize = 12f
-        setBackgroundResource(R.drawable.bg_pill_focus)
-        setPadding(dp(12), dp(6), dp(12), dp(6))
         isFocusable = true
         isClickable = true
+        setPadding(dp(12), dp(6), dp(12), dp(6))
+        background = StateListDrawable().apply {
+            addState(
+                intArrayOf(android.R.attr.state_focused),
+                GradientDrawable().apply {
+                    setColor(Color.parseColor("#2563EB"))
+                    setStroke(dp(1), Color.parseColor("#93C5FD"))
+                    cornerRadius = dp(12).toFloat()
+                }
+            )
+            addState(
+                intArrayOf(),
+                GradientDrawable().apply {
+                    setColor(Color.parseColor("#131E30"))
+                    setStroke(dp(1), Color.parseColor("#2A3D58"))
+                    cornerRadius = dp(12).toFloat()
+                }
+            )
+        }
         setOnClickListener { onClick() }
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
