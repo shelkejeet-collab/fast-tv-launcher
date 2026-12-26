@@ -1,352 +1,106 @@
 package com.example.fasttvlauncher
 
-import android.content.Intent
-import android.graphics.Color
-import android.graphics.Typeface
-import android.net.Uri
-import android.os.Bundle
-import android.provider.Settings
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
-import android.widget.Toast
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
+import android.content.Context
+import android.content.SharedPreferences
 
-class SettingsActivity : AppCompatActivity() {
+object Prefs {
+    private const val NAME = "fast_tv_launcher_prefs"
+    const val DEFAULT_M3U_URL = "https://raw.githubusercontent.com/shelkejeet-collab/fast-tv-launcher/main/my_channels.m3u"
 
-    private lateinit var tvM3uStatus: TextView
-    private lateinit var tvWallpaperStatus: TextView
-    private lateinit var btnOverlayToggle: TextView
-    private lateinit var btnCorner: TextView
-    private lateinit var btnSize: TextView
-    private lateinit var btnLang: TextView
-    private lateinit var btnBannerLang: TextView
-    private lateinit var btnScale: TextView
-    private lateinit var btnBootLaunch: TextView
+    const val MODE_FILL = 0
+    const val MODE_FIT = 1
+    const val MODE_ZOOM = 2
 
-    private val pickM3u = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) {
-            try {
-                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: Exception) {
-            }
-            Prefs.setM3uLocalUri(this, uri.toString())
-            updateLabels()
-            Toast.makeText(this, "लोकल M3U फाईल सेव्ह झाली", Toast.LENGTH_SHORT).show()
-        }
-    }
+    private fun sp(context: Context): SharedPreferences =
+        context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
 
-    private val pickWallpaper = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) {
-            try {
-                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: Exception) {
-            }
-            Prefs.setWallpaperUri(this, uri.toString())
-            updateLabels()
-            Toast.makeText(this, "बॅकग्राउंड इमेज सेव्ह झाली", Toast.LENGTH_SHORT).show()
-        }
-    }
+    fun getOverlayEnabled(ctx: Context): Boolean = sp(ctx).getBoolean("overlay_enabled", true)
+    fun setOverlayEnabled(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("overlay_enabled", v).apply()
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setContentView(buildUi())
-        updateLabels()
-    }
+    fun getOverlayCorner(ctx: Context): String = sp(ctx).getString("overlay_corner", "TOP_RIGHT") ?: "TOP_RIGHT"
+    fun setOverlayCorner(ctx: Context, v: String) = sp(ctx).edit().putString("overlay_corner", v).apply()
 
-    override fun onResume() {
-        super.onResume()
-        OverlayWidgetService.setLauncherVisible(this, true)
-    }
+    fun getOverlaySizeSp(ctx: Context): Int = sp(ctx).getInt("overlay_size_sp", 16)
+    fun setOverlaySizeSp(ctx: Context, v: Int) = sp(ctx).edit().putInt("overlay_size_sp", v.coerceIn(11, 30)).apply()
 
-    override fun onPause() {
-        OverlayWidgetService.setLauncherVisible(this, false)
-        super.onPause()
-    }
+    fun getOverlayLang(ctx: Context): String = sp(ctx).getString("overlay_lang", "Marathi") ?: "Marathi"
+    fun setOverlayLang(ctx: Context, v: String) = sp(ctx).edit().putString("overlay_lang", v).apply()
 
-    private fun buildUi(): ScrollView {
-        val scroll = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#0A1320"))
-        }
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(32), dp(22), dp(32), dp(22))
-        }
+    fun getFilterLang(ctx: Context): String = sp(ctx).getString("filter_lang", "Marathi") ?: "Marathi"
+    fun setFilterLang(ctx: Context, v: String) = sp(ctx).edit().putString("filter_lang", v).apply()
 
-        val title = TextView(this).apply {
-            text = "Fast TV Launcher v2.2 — Settings"
-            setTextColor(Color.WHITE)
-            textSize = 23f
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, 0, 0, dp(12))
-        }
-        box.addView(title)
+    fun getAutoStartOnBoot(ctx: Context): Boolean = sp(ctx).getBoolean("auto_start_boot", true)
+    fun setAutoStartOnBoot(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("auto_start_boot", v).apply()
 
-        // === BACKGROUND IMAGE & HIDDEN APPS ===
-        box.addView(sectionTitle("Home Background Image & Hidden Apps"))
-        tvWallpaperStatus = TextView(this).apply {
-            setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 12f
-            setPadding(0, 0, 0, dp(6))
-        }
-        box.addView(tvWallpaperStatus)
+    fun getM3uUrl(ctx: Context): String = sp(ctx).getString("m3u_url", DEFAULT_M3U_URL) ?: DEFAULT_M3U_URL
+    fun setM3uUrl(ctx: Context, v: String) = sp(ctx).edit().putString("m3u_url", v.trim()).putString("m3u_local_uri", "").apply()
 
-        val bgRow = row()
-        bgRow.addView(makePill("Pick Background Image") { pickWallpaper.launch(arrayOf("image/*")) })
-        bgRow.addView(makePill("Reset Dark Background") {
-            Prefs.setWallpaperUri(this, "")
-            updateLabels()
-            Toast.makeText(this, "डिफॉल्ट डार्क बॅकग्राउंड लावले", Toast.LENGTH_SHORT).show()
-        })
-        bgRow.addView(makePill("Manage Hidden Apps") { showHiddenAppsDialog() })
-        box.addView(bgRow)
+    fun getM3uLocalUri(ctx: Context): String = sp(ctx).getString("m3u_local_uri", "") ?: ""
+    fun setM3uLocalUri(ctx: Context, v: String) = sp(ctx).edit().putString("m3u_local_uri", v).apply()
 
-        // === DEFAULT LAUNCHER, BOOT AUTO-START & NOW PLAYING ===
-        box.addView(sectionTitle("Launcher Startup & Now Playing"))
-        val startRow = row()
-        startRow.addView(makePill("Set as Default Launcher") {
-            AppUtils.openSystemSettings(this, Settings.ACTION_HOME_SETTINGS)
-        })
-        btnBootLaunch = makePill("") {
-            val next = !Prefs.getAutoStartOnBoot(this)
-            Prefs.setAutoStartOnBoot(this, next)
-            updateLabels()
-        }
-        startRow.addView(btnBootLaunch)
-        startRow.addView(makePill("Allow Now Playing (Notification Access)") {
-            AppUtils.openSystemSettings(this, "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
-        })
-        btnBannerLang = makePill("") {
-            val langs = listOf("Marathi", "Hindi", "EN", "All")
-            val cur = langs.indexOf(Prefs.getFilterLang(this)).coerceAtLeast(0)
-            Prefs.setFilterLang(this, langs[(cur + 1) % langs.size])
-            updateLabels()
-        }
-        startRow.addView(btnBannerLang)
-        box.addView(startRow)
+    fun getVideoResizeMode(ctx: Context): Int = sp(ctx).getInt("video_resize_mode", MODE_FILL)
+    fun setVideoResizeMode(ctx: Context, mode: Int) = sp(ctx).edit().putInt("video_resize_mode", mode).apply()
 
-        // === OVERLAY CONTROLS ===
-        box.addView(sectionTitle("Corner Clock & Weather Overlay (External Apps & Live TV)"))
-        val ovRow = row()
-        btnOverlayToggle = makePill("") {
-            val next = !Prefs.getOverlayEnabled(this)
-            Prefs.setOverlayEnabled(this, next)
-            if (next && !Settings.canDrawOverlays(this)) {
-                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-            } else {
-                OverlayWidgetService.startOrUpdate(this)
-            }
-            updateLabels()
-        }
-        btnCorner = makePill("") {
-            val corners = listOf("TOP_RIGHT", "TOP_LEFT", "BOTTOM_RIGHT", "BOTTOM_LEFT")
-            val cur = corners.indexOf(Prefs.getOverlayCorner(this)).coerceAtLeast(0)
-            Prefs.setOverlayCorner(this, corners[(cur + 1) % corners.size])
-            OverlayWidgetService.startOrUpdate(this)
-            updateLabels()
-        }
-        val btnMinus = makePill("A-") {
-            Prefs.setOverlaySizeSp(this, Prefs.getOverlaySizeSp(this) - 1)
-            OverlayWidgetService.startOrUpdate(this)
-            updateLabels()
-        }
-        btnSize = makePill("") {}
-        val btnPlus = makePill("A+") {
-            Prefs.setOverlaySizeSp(this, Prefs.getOverlaySizeSp(this) + 1)
-            OverlayWidgetService.startOrUpdate(this)
-            updateLabels()
-        }
-        btnLang = makePill("") {
-            val next = if (Prefs.getOverlayLang(this) == "Marathi") "English" else "Marathi"
-            Prefs.setOverlayLang(this, next)
-            OverlayWidgetService.startOrUpdate(this)
-            updateLabels()
-        }
-        ovRow.addView(btnOverlayToggle)
-        ovRow.addView(btnCorner)
-        ovRow.addView(btnMinus)
-        ovRow.addView(btnSize)
-        ovRow.addView(btnPlus)
-        ovRow.addView(btnLang)
-        box.addView(ovRow)
+    fun getFavoriteUrls(ctx: Context): Set<String> =
+        sp(ctx).getStringSet("favorite_channel_urls", emptySet())?.toSet() ?: emptySet()
 
-        // === LIVE TV PLAYER & M3U SOURCE ===
-        box.addView(sectionTitle("Live TV M3U / M3U8 Source & Screen Mode"))
-        tvM3uStatus = TextView(this).apply {
-            setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 12f
-            setPadding(0, 0, 0, dp(6))
-        }
-        box.addView(tvM3uStatus)
-
-        val m3uRow = row()
-        m3uRow.addView(makePill("Set Custom M3U URL") { promptM3uUrl() })
-        m3uRow.addView(makePill("Pick Local .M3U File") { pickM3u.launch(arrayOf("*/*")) })
-        m3uRow.addView(makePill("Reset Default M3U") {
-            Prefs.setM3uUrl(this, Prefs.DEFAULT_M3U_URL)
-            updateLabels()
-            Toast.makeText(this, "डिफॉल्ट M3U रिसेट झाले", Toast.LENGTH_SHORT).show()
-        })
-        btnScale = makePill("") {
-            Prefs.setVideoResizeMode(this, (Prefs.getVideoResizeMode(this) + 1) % 3)
-            updateLabels()
-        }
-        m3uRow.addView(btnScale)
-        box.addView(m3uRow)
-
-        // === TV / INPUT CUSTOM IPTV APPS ===
-        box.addView(sectionTitle("TV / Input — Custom IPTV App Shortcuts"))
-        val iptvRow = row()
-        iptvRow.addView(makePill("Add / Remove IPTV App Shortcuts") { showIptvAppPicker() })
-        box.addView(iptvRow)
-
-        // === OTT CARD APP MAPPING ===
-        box.addView(sectionTitle("OTT Card App Mapping"))
-        val mapRow = row()
-        listOf("ZEE5", "JioHotstar", "Netflix", "Prime Video").forEach { key ->
-            mapRow.addView(makePill("Map $key") { showOttMapper(key) })
-        }
-        box.addView(mapRow)
-
-        val backRow = row()
-        backRow.addView(makePill("← Back to Launcher") { finish() })
-        box.addView(backRow)
-
-        scroll.addView(box)
-        return scroll
-    }
-
-    private fun updateLabels() {
-        val wp = Prefs.getWallpaperUri(this)
-        tvWallpaperStatus.text = if (wp.isNotEmpty()) {
-            "Active Background: Custom Image Selected"
+    fun toggleFavorite(ctx: Context, url: String): Boolean {
+        val current = getFavoriteUrls(ctx).toMutableSet()
+        val added = if (current.contains(url)) {
+            current.remove(url)
+            false
         } else {
-            "Active Background: Default Dark Cinema Theme"
+            current.add(url)
+            true
         }
-        btnBootLaunch.text = if (Prefs.getAutoStartOnBoot(this)) "Boot Auto-Open: ON" else "Boot Auto-Open: OFF"
-        btnBannerLang.text = "Banner Lang: ${Prefs.getFilterLang(this)}"
-        btnOverlayToggle.text = if (Prefs.getOverlayEnabled(this)) "Overlay: ON" else "Overlay: OFF"
-        btnCorner.text = "Corner: ${Prefs.getOverlayCorner(this)}"
-        btnSize.text = "Size: ${Prefs.getOverlaySizeSp(this)}sp"
-        btnLang.text = "Lang: ${Prefs.getOverlayLang(this)}"
-        val modeName = when (Prefs.getVideoResizeMode(this)) {
-            Prefs.MODE_FIT -> "FIT"
-            Prefs.MODE_ZOOM -> "ZOOM"
-            else -> "FILL (Full)"
-        }
-        btnScale.text = "SD Screen: $modeName"
-        val local = Prefs.getM3uLocalUri(this)
-        tvM3uStatus.text = if (local.isNotEmpty()) {
-            "Active: Local .M3U File"
-        } else {
-            "Active URL: ${Prefs.getM3uUrl(this)}"
-        }
+        sp(ctx).edit().putStringSet("favorite_channel_urls", current).apply()
+        return added
     }
 
-    private fun showHiddenAppsDialog() {
-        val hiddenSet = Prefs.getHiddenPackages(this)
-        val apps = AppUtils.getInstalledLaunchableApps(this).filter { hiddenSet.contains(it.packageName) }
-        if (apps.isEmpty()) {
-            Toast.makeText(this, "एकही ॲप लपवलेले नाही", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val names = apps.map { "Unhide: ${it.label}" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Hidden Apps")
-            .setItems(names) { _, idx ->
-                Prefs.unhidePackage(this, apps[idx].packageName)
-                Toast.makeText(this, "${apps[idx].label} परत दाखवले", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Close", null)
-            .show()
+    fun getIptvPackages(ctx: Context): Set<String> =
+        sp(ctx).getStringSet("iptv_custom_packages", emptySet())?.toSet() ?: emptySet()
+
+    fun setIptvPackages(ctx: Context, pkgs: Set<String>) =
+        sp(ctx).edit().putStringSet("iptv_custom_packages", pkgs).apply()
+
+    fun getOttMapping(ctx: Context, key: String): String =
+        sp(ctx).getString("ott_map_$key", "") ?: ""
+
+    fun setOttMapping(ctx: Context, key: String, pkg: String) =
+        sp(ctx).edit().putString("ott_map_$key", pkg).apply()
+
+    // === NEW v2.2: Hide Apps ===
+    fun getHiddenPackages(ctx: Context): Set<String> =
+        sp(ctx).getStringSet("hidden_app_packages", emptySet())?.toSet() ?: emptySet()
+
+    fun setHiddenPackages(ctx: Context, pkgs: Set<String>) =
+        sp(ctx).edit().putStringSet("hidden_app_packages", pkgs).apply()
+
+    fun hidePackage(ctx: Context, pkg: String) {
+        val set = getHiddenPackages(ctx).toMutableSet()
+        set.add(pkg)
+        setHiddenPackages(ctx, set)
     }
 
-    private fun promptM3uUrl() {
-        val et = EditText(this).apply {
-            setText(Prefs.getM3uUrl(this@SettingsActivity))
-            setTextColor(Color.BLACK)
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Paste .M3U / .M3U8 URL")
-            .setView(et)
-            .setPositiveButton("Save") { _, _ ->
-                val url = et.text.toString().trim()
-                if (url.startsWith("http://") || url.startsWith("https://")) {
-                    Prefs.setM3uUrl(this, url)
-                    updateLabels()
-                    Toast.makeText(this, "M3U लिंक सेव्ह झाली", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(this, "कृपया वैध http/https लिंक टाका", Toast.LENGTH_SHORT).show()
-                }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+    fun unhidePackage(ctx: Context, pkg: String) {
+        val set = getHiddenPackages(ctx).toMutableSet()
+        set.remove(pkg)
+        setHiddenPackages(ctx, set)
     }
 
-    private fun showIptvAppPicker() {
-        val apps = AppUtils.getInstalledLaunchableApps(this)
-        val saved = Prefs.getIptvPackages(this).toMutableSet()
-        val names = apps.map { it.label }.toTypedArray()
-        val checked = BooleanArray(apps.size) { saved.contains(apps[it].packageName) }
-
-        AlertDialog.Builder(this)
-            .setTitle("Select IPTV Apps for TV / Input")
-            .setMultiChoiceItems(names, checked) { _, idx, isChecked ->
-                val pkg = apps[idx].packageName
-                if (isChecked) saved.add(pkg) else saved.remove(pkg)
-            }
-            .setPositiveButton("Save") { _, _ ->
-                Prefs.setIptvPackages(this, saved)
-                Toast.makeText(this, "${saved.size} IPTV ॲप्स सेव्ह झाली", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+    // === NEW v2.2: Custom App Order (Move App) ===
+    fun getAppOrder(ctx: Context): List<String> {
+        val raw = sp(ctx).getString("custom_app_order", "") ?: ""
+        return if (raw.isBlank()) emptyList() else raw.split(",").filter { it.isNotBlank() }
     }
 
-    private fun showOttMapper(key: String) {
-        val apps = AppUtils.getInstalledLaunchableApps(this)
-        val names = (listOf("Default ($key)") + apps.map { it.label }).toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Choose app to open for $key")
-            .setItems(names) { _, idx ->
-                val pkg = if (idx == 0) "" else apps[idx - 1].packageName
-                Prefs.setOttMapping(this, key, pkg)
-                Toast.makeText(this, "$key अपडेट झाले", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
+    fun setAppOrder(ctx: Context, order: List<String>) =
+        sp(ctx).edit().putString("custom_app_order", order.distinct().joinToString(",")).apply()
 
-    private fun sectionTitle(text: String): TextView = TextView(this).apply {
-        this.text = text
-        setTextColor(Color.parseColor("#38BDF8"))
-        textSize = 14f
-        typeface = Typeface.DEFAULT_BOLD
-        setPadding(0, dp(12), 0, dp(6))
-    }
+    // === NEW v2.2: Custom Background Wallpaper ===
+    fun getWallpaperUri(ctx: Context): String =
+        sp(ctx).getString("home_wallpaper_uri", "") ?: ""
 
-    private fun row(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        setPadding(0, 0, 0, dp(6))
-    }
-
-    private fun makePill(text: String, onClick: () -> Unit): TextView = TextView(this).apply {
-        this.text = text
-        setTextColor(Color.WHITE)
-        textSize = 12f
-        setBackgroundResource(R.drawable.bg_pill_focus)
-        setPadding(dp(12), dp(7), dp(12), dp(7))
-        isFocusable = true
-        isClickable = true
-        setOnClickListener { onClick() }
-        layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { marginEnd = dp(6) }
-    }
-
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+    fun setWallpaperUri(ctx: Context, uri: String) =
+        sp(ctx).edit().putString("home_wallpaper_uri", uri).apply()
 }
