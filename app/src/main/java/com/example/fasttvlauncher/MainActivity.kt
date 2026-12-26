@@ -1,17 +1,26 @@
 package com.example.fasttvlauncher
 
+import android.app.Dialog
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -21,9 +30,12 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.Window
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -35,6 +47,8 @@ import java.util.Locale
 class MainActivity : AppCompatActivity() {
 
     private lateinit var ivWallpaper: ImageView
+    private lateinit var ivNetIcon: ImageView
+    private lateinit var ivVpnIcon: ImageView
     private lateinit var tvClock: TextView
     private lateinit var tvWeather: TextView
     private lateinit var tvHeroBadge: TextView
@@ -46,8 +60,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var appsRow: LinearLayout
     private lateinit var dotsRow: LinearLayout
 
-    // OTT card poster ImageViews keyed by card title ("ZEE5", "Hotstar", etc.)
-    private val ottPosters = mutableMapOf<String, ImageView>()
+    private val ottBackdrops = mutableMapOf<String, ImageView>()
 
     // Center auto-show / auto-hide Now Playing bar
     private lateinit var mediaBar: LinearLayout
@@ -59,6 +72,7 @@ class MainActivity : AppCompatActivity() {
 
     private var slides: List<FeaturedItem> = emptyList()
     private var heroIndex = 0
+    private var currentNetMode = -1 // 0=offline, 1=wifi, 2=ethernet
     private val handler = Handler(Looper.getMainLooper())
 
     private val clockTick = object : Runnable {
@@ -67,6 +81,7 @@ class MainActivity : AppCompatActivity() {
             val timeStr = SimpleDateFormat("hh:mm a", Locale.ENGLISH).format(now)
             val dateStr = SimpleDateFormat("EEE, dd MMM", Locale.ENGLISH).format(now)
             tvClock.text = "$timeStr  |  $dateStr"
+            updateNetworkAndVpnIcons()
             updateNowPlaying()
             handler.postDelayed(this, 4_000L)
         }
@@ -95,12 +110,14 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         OverlayWidgetService.setLauncherVisible(this, true)
+        loadWallpaper()
+        handler.removeCallbacks(clockTick)
         handler.post(clockTick)
         handler.removeCallbacks(heroAutoSlide)
         handler.postDelayed(heroAutoSlide, 6_000L)
-        loadWallpaper()
         loadAppsRow()
         refreshWeatherAndNews()
+        updateNetworkAndVpnIcons()
         updateNowPlaying()
     }
 
@@ -112,64 +129,97 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
     }
 
-    private fun stepHero(delta: Int) {
-        if (slides.isEmpty()) return
-        heroIndex = (heroIndex + delta + slides.size) % slides.size
-        showHeroSlide()
-        handler.removeCallbacks(heroAutoSlide)
-        handler.postDelayed(heroAutoSlide, 6_000L)
-    }
-
     private fun buildUi(): View {
-        val outerFrame = FrameLayout(this)
+        val outer = FrameLayout(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(
+                    Color.parseColor("#0B1424"),
+                    Color.parseColor("#070D17"),
+                    Color.parseColor("#060A12")
+                )
+            )
+        }
 
-        // === FULL-SCREEN HOME WALLPAPER LAYER ===
+        // Full-screen custom wallpaper layer
         ivWallpaper = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
+            visibility = View.GONE
         }
-        outerFrame.addView(
+        outer.addView(
             ivWallpaper,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        )
+
+        val wallpaperScrim = View(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    Color.parseColor("#99060A12"),
+                    Color.parseColor("#88070D17"),
+                    Color.parseColor("#CC060A12")
+                )
+            )
+        }
+        outer.addView(
+            wallpaperScrim,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         )
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(28), dp(14), dp(28), dp(12))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(
-                    Color.parseColor("#D80B1424"),
-                    Color.parseColor("#CC070D17"),
-                    Color.parseColor("#D8060A12")
-                )
-            )
         }
-        outerFrame.addView(
-            root,
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-        )
 
-        // === TOP BAR ===
+        // === TOP BAR: White Vector Icons | Auto-show Now Playing Bar | Single-line Clock & Weather ===
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, dp(12))
         }
 
-        topBar.addView(makeMinimalIcon("📶") { AppUtils.openSystemSettings(this, Settings.ACTION_WIFI_SETTINGS) })
-        topBar.addView(makeMinimalIcon("ᛒ") { AppUtils.openSystemSettings(this, Settings.ACTION_BLUETOOTH_SETTINGS) })
-        topBar.addView(makeMinimalIcon("⚙") { startActivity(Intent(this, SettingsActivity::class.java)) })
-        topBar.addView(makeMinimalIcon("📺") { AppUtils.showTvInputDialog(this) })
-        topBar.addView(makeMinimalIcon("↻") {
-            loadWallpaper()
+        // Network icon (auto-switches between Wi-Fi and RJ45 Ethernet!)
+        val netBtn = makeVectorIconButton(drawWifiIcon(offline = false)) {
+            AppUtils.openSystemSettings(this, Settings.ACTION_WIFI_SETTINGS)
+        }
+        ivNetIcon = netBtn.getChildAt(0) as ImageView
+        topBar.addView(netBtn)
+
+        // VPN shield icon (ONLY visible when VPN is ON!)
+        val vpnBtn = makeVectorIconButton(drawVpnShieldIcon()) {
+            AppUtils.openSystemSettings(this, Settings.ACTION_VPN_SETTINGS)
+        }
+        ivVpnIcon = vpnBtn.getChildAt(0) as ImageView
+        vpnBtn.visibility = View.GONE
+        vpnBtn.tag = "vpn_btn"
+        topBar.addView(vpnBtn)
+
+        // Bluetooth icon
+        topBar.addView(makeVectorIconButton(drawBluetoothIcon()) {
+            AppUtils.openSystemSettings(this, Settings.ACTION_BLUETOOTH_SETTINGS)
+        })
+
+        // Live TV icon
+        topBar.addView(makeVectorIconButton(drawTvIcon()) {
+            startActivity(Intent(this, IptvActivity::class.java))
+        })
+
+        // Settings gear icon -> Quick Settings popup (Launcher Settings / Android Settings)
+        topBar.addView(makeVectorIconButton(drawGearIcon()) {
+            showQuickSettingsPopup()
+        })
+
+        // Refresh icon
+        topBar.addView(makeVectorIconButton(drawRefreshIcon()) {
             loadFeatured()
             loadOttPosters()
             loadAppsRow()
             refreshWeatherAndNews()
+            updateNetworkAndVpnIcons()
             updateNowPlaying()
         })
 
-        // Center Now Playing bar
+        // Center auto-show / auto-hide Now Playing bar
         val centerWrap = FrameLayout(this)
         mediaBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -185,7 +235,9 @@ class MainActivity : AppCompatActivity() {
             typeface = Typeface.DEFAULT_BOLD
             setPadding(0, 0, dp(8), 0)
         }
-        val mediaTexts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val mediaTexts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
         tvMediaTitle = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 12f
@@ -202,20 +254,14 @@ class MainActivity : AppCompatActivity() {
         mediaTexts.addView(tvMediaTitle)
         mediaTexts.addView(tvMediaSub)
 
-        val btnMediaPrev = makeTinyCtl("⏮") {
-            activeController?.transportControls?.skipToPrevious()
-            handler.postDelayed({ updateNowPlaying() }, 350L)
-        }
+        val btnMediaPrev = makeTinyCtl("⏮") { activeController?.transportControls?.skipToPrevious() }
         btnMediaPlay = makeTinyCtl("⏸") {
             val ctrl = activeController ?: return@makeTinyCtl
             val playing = ctrl.playbackState?.state == PlaybackState.STATE_PLAYING
             if (playing) ctrl.transportControls.pause() else ctrl.transportControls.play()
             handler.postDelayed({ updateNowPlaying() }, 250L)
         }
-        val btnMediaNext = makeTinyCtl("⏭") {
-            activeController?.transportControls?.skipToNext()
-            handler.postDelayed({ updateNowPlaying() }, 350L)
-        }
+        val btnMediaNext = makeTinyCtl("⏭") { activeController?.transportControls?.skipToNext() }
         val btnMediaClose = makeTinyCtl("✕") {
             mediaDismissedTrack = tvMediaTitle.text.toString()
             activeController?.transportControls?.pause()
@@ -235,6 +281,7 @@ class MainActivity : AppCompatActivity() {
         )
         topBar.addView(centerWrap, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
+        // Right single-line Clock | Date   Weather City
         tvClock = TextView(this).apply {
             setTextColor(Color.parseColor("#F1F5F9"))
             textSize = 13f
@@ -260,21 +307,6 @@ class MainActivity : AppCompatActivity() {
             isClickable = true
             background = makeHeroCardDrawable()
             clipToOutline = true
-            setOnKeyListener { _, keyCode, event ->
-                if (event.action == KeyEvent.ACTION_DOWN) {
-                    when (keyCode) {
-                        KeyEvent.KEYCODE_DPAD_LEFT -> {
-                            stepHero(-1)
-                            return@setOnKeyListener true
-                        }
-                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                            stepHero(1)
-                            return@setOnKeyListener true
-                        }
-                    }
-                }
-                false
-            }
             setOnClickListener {
                 val item = slides.getOrNull(heroIndex)
                 when (item?.ottKey) {
@@ -285,6 +317,25 @@ class MainActivity : AppCompatActivity() {
                     else -> startActivity(Intent(this@MainActivity, IptvActivity::class.java))
                 }
             }
+            setOnKeyListener { _, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_DOWN && slides.size > 1) {
+                    when (keyCode) {
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            heroIndex = (heroIndex + 1) % slides.size
+                            showHeroSlide()
+                            restartHeroTimer()
+                            true
+                        }
+                        KeyEvent.KEYCODE_DPAD_LEFT -> {
+                            heroIndex = (heroIndex - 1 + slides.size) % slides.size
+                            showHeroSlide()
+                            restartHeroTimer()
+                            true
+                        }
+                        else -> false
+                    }
+                } else false
+            }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
@@ -294,7 +345,7 @@ class MainActivity : AppCompatActivity() {
 
         ivHeroBackdrop = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            alpha = 0.85f
+            alpha = 0.72f
         }
         heroFrame.addView(
             ivHeroBackdrop,
@@ -306,7 +357,7 @@ class MainActivity : AppCompatActivity() {
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 intArrayOf(
                     Color.parseColor("#E60A1322"),
-                    Color.parseColor("#990E1B30"),
+                    Color.parseColor("#AA0E1B30"),
                     Color.parseColor("#220EA5E9")
                 )
             ).apply { cornerRadius = dp(16).toFloat() }
@@ -322,7 +373,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(48), dp(14), dp(48), dp(18))
         }
         tvHeroBadge = TextView(this).apply {
-            text = "NEW • UPCOMING"
+            text = "TOP 5 • WEB SERIES"
             setTextColor(Color.WHITE)
             textSize = 10f
             typeface = Typeface.DEFAULT_BOLD
@@ -369,26 +420,38 @@ class MainActivity : AppCompatActivity() {
         heroFrame.addView(
             tvHeroProvider,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END)
-                .apply { setMargins(0, 0, dp(22), dp(16)) }
+                .apply { setMargins(0, 0, dp(36), dp(16)) }
         )
 
         val btnPrev = TextView(this).apply {
             text = "‹"
             setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 26f
+            textSize = 28f
             gravity = Gravity.CENTER
             isFocusable = true
             isClickable = true
-            setOnClickListener { stepHero(-1) }
+            setOnClickListener {
+                if (slides.isNotEmpty()) {
+                    heroIndex = (heroIndex - 1 + slides.size) % slides.size
+                    showHeroSlide()
+                    restartHeroTimer()
+                }
+            }
         }
         val btnNext = TextView(this).apply {
             text = "›"
             setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 26f
+            textSize = 28f
             gravity = Gravity.CENTER
             isFocusable = true
             isClickable = true
-            setOnClickListener { stepHero(1) }
+            setOnClickListener {
+                if (slides.isNotEmpty()) {
+                    heroIndex = (heroIndex + 1) % slides.size
+                    showHeroSlide()
+                    restartHeroTimer()
+                }
+            }
         }
         heroFrame.addView(btnPrev, FrameLayout.LayoutParams(dp(36), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START))
         heroFrame.addView(btnNext, FrameLayout.LayoutParams(dp(36), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.END))
@@ -404,7 +467,7 @@ class MainActivity : AppCompatActivity() {
         )
         root.addView(heroFrame)
 
-        // === OTT RELEASES & QUICK RESUME (with real HD posters inside each card!) ===
+        // === OTT RELEASES & QUICK RESUME ===
         root.addView(sectionHeader("OTT Releases & Quick Resume"))
         val ottRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -435,13 +498,13 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(ottRow)
 
-        // === APPS ROW (OK Long-Press -> Move / Hide!) ===
+        // === APPS ROW ===
         val appsHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         appsHeader.addView(
-            sectionHeader("Apps  (OK लाँग-प्रेस: Move / Hide)"),
+            sectionHeader("Apps (OK लाँग-प्रेस: Move / Hide)"),
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
         appsHeader.addView(makeSubtlePill("All Apps →") {
@@ -455,7 +518,7 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(appsRow)
 
-        // === BREAKING NEWS TICKER ===
+        // === BREAKING NEWS TICKER (Click -> Short News Reader Popup!) ===
         val ticker = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -463,7 +526,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(10), dp(7), dp(14), dp(7))
             isFocusable = true
             isClickable = true
-            setOnClickListener { AppUtils.launchSmartTubeOrYouTube(this@MainActivity) }
+            setOnClickListener { showShortNewsDialog() }
         }
         val bBadge = TextView(this).apply {
             text = "BREAKING NEWS"
@@ -487,8 +550,8 @@ class MainActivity : AppCompatActivity() {
             text = WeatherNewsHelper.lastNews
         }
         val okHint = TextView(this).apply {
-            text = "Press OK for SmartTube Live News"
-            setTextColor(Color.parseColor("#64748B"))
+            text = "OK: संक्षिप्त बातमी वाचा"
+            setTextColor(Color.parseColor("#94A3B8"))
             textSize = 11f
             isSingleLine = true
         }
@@ -497,38 +560,521 @@ class MainActivity : AppCompatActivity() {
         ticker.addView(okHint)
         root.addView(ticker)
 
-        return outerFrame
+        outer.addView(
+            root,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        )
+        return outer
     }
 
+    // === DYNAMIC NETWORK (RJ45 vs Wi-Fi) & VPN DETECTION ===
+    private fun updateNetworkAndVpnIcons() {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            var hasEthernet = false
+            var hasWifi = false
+            var hasVpn = false
+
+            @Suppress("DEPRECATION")
+            val networks = cm.allNetworks
+            for (net in networks) {
+                val caps = cm.getNetworkCapabilities(net) ?: continue
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) hasVpn = true
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) hasEthernet = true
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) hasWifi = true
+            }
+
+            // Fallback check for active network
+            cm.activeNetwork?.let { active ->
+                cm.getNetworkCapabilities(active)?.let { caps ->
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) hasVpn = true
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) hasEthernet = true
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) hasWifi = true
+                }
+            }
+
+            val newMode = when {
+                hasEthernet -> 2
+                hasWifi -> 1
+                else -> 0
+            }
+            if (newMode != currentNetMode) {
+                currentNetMode = newMode
+                val bmp = when (newMode) {
+                    2 -> drawEthernetIcon()
+                    1 -> drawWifiIcon(offline = false)
+                    else -> drawWifiIcon(offline = true)
+                }
+                ivNetIcon.setImageBitmap(bmp)
+                (ivNetIcon.parent as? View)?.contentDescription = when (newMode) {
+                    2 -> "Ethernet RJ45 Connected"
+                    1 -> "Wi-Fi Connected"
+                    else -> "Offline"
+                }
+            }
+
+            (ivVpnIcon.parent as? View)?.visibility = if (hasVpn) View.VISIBLE else View.GONE
+        } catch (_: Exception) {
+        }
+    }
+
+    // === QUICK SETTINGS POPUP (Launcher Settings + Android Settings) ===
+    private fun showQuickSettingsPopup() {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(14), dp(18), dp(18))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#EB16233E"))
+                setStroke(dp(1), Color.parseColor("#475569"))
+                cornerRadius = dp(16).toFloat()
+            }
+        }
+
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(12))
+        }
+        val hdrIcon = ImageView(this).apply {
+            setImageBitmap(drawGearIcon(Color.parseColor("#38BDF8")))
+            layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(8) }
+        }
+        val hdrTitle = TextView(this).apply {
+            text = "Quick Settings"
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        headerRow.addView(hdrIcon)
+        headerRow.addView(hdrTitle)
+        box.addView(headerRow)
+
+        val cardsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+
+        val launcherCard = makeQuickSettingTile(
+            iconBmp = drawLauncherIcon(),
+            label = "Launcher\nSettings"
+        ) {
+            dialog.dismiss()
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
+        val androidCard = makeQuickSettingTile(
+            iconBmp = drawAndroidIcon(),
+            label = "Android\nSettings"
+        ) {
+            dialog.dismiss()
+            AppUtils.openSystemSettings(this, Settings.ACTION_SETTINGS)
+        }
+
+        cardsRow.addView(
+            launcherCard,
+            LinearLayout.LayoutParams(dp(145), dp(115)).apply { marginEnd = dp(12) }
+        )
+        cardsRow.addView(
+            androidCard,
+            LinearLayout.LayoutParams(dp(145), dp(115))
+        )
+        box.addView(cardsRow)
+
+        dialog.setContentView(box)
+        dialog.window?.apply {
+            setGravity(Gravity.TOP or Gravity.START)
+            val lp = attributes
+            lp.x = dp(28)
+            lp.y = dp(56)
+            lp.width = WindowManager.LayoutParams.WRAP_CONTENT
+            lp.height = WindowManager.LayoutParams.WRAP_CONTENT
+            attributes = lp
+        }
+        dialog.show()
+        launcherCard.requestFocus()
+    }
+
+    private fun makeQuickSettingTile(iconBmp: Bitmap, label: String, onClick: () -> Unit): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            isFocusable = true
+            isClickable = true
+            setPadding(dp(12), dp(14), dp(12), dp(12))
+            val states = StateListDrawable().apply {
+                addState(
+                    intArrayOf(android.R.attr.state_focused),
+                    GradientDrawable().apply {
+                        setColor(Color.parseColor("#2563EB"))
+                        setStroke(dp(2), Color.parseColor("#93C5FD"))
+                        cornerRadius = dp(14).toFloat()
+                    }
+                )
+                addState(
+                    intArrayOf(),
+                    GradientDrawable().apply {
+                        setColor(Color.parseColor("#334155"))
+                        setStroke(dp(1), Color.parseColor("#475569"))
+                        cornerRadius = dp(14).toFloat()
+                    }
+                )
+            }
+            background = states
+            val iv = ImageView(this@MainActivity).apply {
+                setImageBitmap(iconBmp)
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { bottomMargin = dp(10) }
+            }
+            val tv = TextView(this@MainActivity).apply {
+                text = label
+                setTextColor(Color.WHITE)
+                textSize = 13f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+            }
+            addView(iv)
+            addView(tv)
+            setOnClickListener { onClick() }
+        }
+
+    // === BREAKING NEWS SHORT READER POPUP ===
+    private fun showShortNewsDialog() {
+        val items = WeatherNewsHelper.lastNewsItems
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(18), dp(22), dp(16))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F20B1324"))
+                setStroke(dp(1), Color.parseColor("#38BDF8"))
+                cornerRadius = dp(16).toFloat()
+            }
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(12))
+        }
+        val redTag = TextView(this).apply {
+            text = "ताज्या बातम्या"
+            setTextColor(Color.WHITE)
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#DC2626"))
+                cornerRadius = dp(6).toFloat()
+            }
+        }
+        val title = TextView(this).apply {
+            text = "शेवगाव • अहिल्यानगर • महाराष्ट्र (संक्षिप्त)"
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(12), 0, 0, 0)
+        }
+        header.addView(redTag)
+        header.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        box.addView(header)
+
+        val scroll = ScrollView(this)
+        val listLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        if (items.isEmpty()) {
+            val emptyTv = TextView(this).apply {
+                text = WeatherNewsHelper.lastNews
+                setTextColor(Color.parseColor("#E2E8F0"))
+                textSize = 14f
+                setPadding(dp(8), dp(16), dp(8), dp(16))
+            }
+            listLayout.addView(emptyTv)
+        } else {
+            items.forEachIndexed { idx, item ->
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    isFocusable = true
+                    isClickable = true
+                    setPadding(dp(14), dp(11), dp(14), dp(11))
+                    background = makeCardDrawable("#131F36", "#233452", "#38BDF8", 10)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(8) }
+                }
+                val h = TextView(this).apply {
+                    text = "${idx + 1}. ${item.title}"
+                    setTextColor(Color.WHITE)
+                    textSize = 14f
+                    typeface = Typeface.DEFAULT_BOLD
+                }
+                val s = TextView(this).apply {
+                    text = item.snippet
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                    textSize = 12f
+                    setPadding(0, dp(4), 0, dp(4))
+                }
+                val metaText = listOf(item.source, item.pubDate).filter { it.isNotBlank() }.joinToString("  •  ")
+                val m = TextView(this).apply {
+                    text = metaText
+                    setTextColor(Color.parseColor("#38BDF8"))
+                    textSize = 11f
+                }
+                card.addView(h)
+                card.addView(s)
+                if (metaText.isNotEmpty()) card.addView(m)
+                listLayout.addView(card)
+            }
+        }
+        scroll.addView(listLayout)
+        box.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(330)))
+
+        val footer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, dp(12), 0, 0)
+        }
+        val btnLive = makeSubtlePill("▶ Live News (SmartTube)") {
+            dialog.dismiss()
+            AppUtils.launchSmartTubeOrYouTube(this)
+        }
+        val btnClose = makeSubtlePill("बंद करा") {
+            dialog.dismiss()
+        }
+        (btnLive.layoutParams as? LinearLayout.LayoutParams)?.marginEnd = dp(10)
+        footer.addView(btnLive, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) })
+        footer.addView(btnClose)
+        box.addView(footer)
+
+        dialog.setContentView(box)
+        dialog.window?.setLayout(dp(720), WindowManager.LayoutParams.WRAP_CONTENT)
+        dialog.show()
+    }
+
+    // === WHITE VECTOR ICON DRAWING HELPERS (NO XML NEEDED!) ===
+    private fun makeVectorIconButton(bmp: Bitmap, onClick: () -> Unit): FrameLayout {
+        val wrap = FrameLayout(this).apply {
+            isFocusable = true
+            isClickable = true
+            val states = StateListDrawable().apply {
+                addState(
+                    intArrayOf(android.R.attr.state_focused),
+                    GradientDrawable().apply {
+                        setColor(Color.parseColor("#4438BDF8"))
+                        setStroke(dp(1), Color.parseColor("#7DD3FC"))
+                        cornerRadius = dp(18).toFloat()
+                    }
+                )
+                addState(intArrayOf(), GradientDrawable().apply { setColor(Color.TRANSPARENT) })
+            }
+            background = states
+            setOnClickListener { onClick() }
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(6) }
+        }
+        val iv = ImageView(this).apply {
+            setImageBitmap(bmp)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        wrap.addView(iv, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+        return wrap
+    }
+
+    private fun newIconCanvas(): Pair<Bitmap, Canvas> {
+        val size = 64
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        return bmp to Canvas(bmp)
+    }
+
+    private fun strokePaint(color: Int = Color.WHITE, width: Float = 4.6f) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color
+        style = Paint.Style.STROKE
+        strokeWidth = width
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private fun fillPaint(color: Int = Color.WHITE) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color
+        style = Paint.Style.FILL
+    }
+
+    private fun drawWifiIcon(offline: Boolean): Bitmap {
+        val (bmp, c) = newIconCanvas()
+        val p = strokePaint(if (offline) Color.parseColor("#94A3B8") else Color.WHITE, 4.8f)
+        c.drawArc(RectF(6f, 14f, 58f, 66f), 225f, 90f, false, p)
+        c.drawArc(RectF(15f, 24f, 49f, 58f), 225f, 90f, false, p)
+        c.drawArc(RectF(23f, 34f, 41f, 52f), 225f, 90f, false, p)
+        c.drawCircle(32f, 48f, 3.8f, fillPaint(if (offline) Color.parseColor("#94A3B8") else Color.WHITE))
+        if (offline) {
+            c.drawLine(12f, 12f, 52f, 52f, strokePaint(Color.parseColor("#EF4444"), 4.6f))
+        }
+        return bmp
+    }
+
+    private fun drawEthernetIcon(): Bitmap {
+        val (bmp, c) = newIconCanvas()
+        val p = strokePaint(Color.WHITE, 4.2f)
+        // RJ45 port outline
+        val path = Path().apply {
+            moveTo(14f, 12f)
+            lineTo(50f, 12f)
+            lineTo(50f, 42f)
+            lineTo(41f, 42f)
+            lineTo(41f, 50f)
+            lineTo(23f, 50f)
+            lineTo(23f, 42f)
+            lineTo(14f, 42f)
+            close()
+        }
+        c.drawPath(path, p)
+        // Gold/white pins inside RJ45 port
+        c.drawLine(23f, 18f, 23f, 28f, strokePaint(Color.WHITE, 3.2f))
+        c.drawLine(29f, 18f, 29f, 28f, strokePaint(Color.WHITE, 3.2f))
+        c.drawLine(35f, 18f, 35f, 28f, strokePaint(Color.WHITE, 3.2f))
+        c.drawLine(41f, 18f, 41f, 28f, strokePaint(Color.WHITE, 3.2f))
+        return bmp
+    }
+
+    private fun drawVpnShieldIcon(): Bitmap {
+        val (bmp, c) = newIconCanvas()
+        val p = strokePaint(Color.WHITE, 4.4f)
+        val path = Path().apply {
+            moveTo(32f, 8f)
+            lineTo(52f, 16f)
+            lineTo(52f, 31f)
+            quadTo(52f, 47f, 32f, 56f)
+            quadTo(12f, 47f, 12f, 31f)
+            lineTo(12f, 16f)
+            close()
+        }
+        c.drawPath(path, p)
+        // Checkmark inside shield
+        val chk = Path().apply {
+            moveTo(22f, 32f)
+            lineTo(29f, 39f)
+            lineTo(43f, 24f)
+        }
+        c.drawPath(chk, strokePaint(Color.parseColor("#38BDF8"), 4.6f))
+        return bmp
+    }
+
+    private fun drawBluetoothIcon(): Bitmap {
+        val (bmp, c) = newIconCanvas()
+        val p = strokePaint(Color.WHITE, 4.4f)
+        val path = Path().apply {
+            moveTo(19f, 20f)
+            lineTo(44f, 42f)
+            lineTo(31f, 54f)
+            lineTo(31f, 10f)
+            lineTo(44f, 22f)
+            lineTo(19f, 44f)
+        }
+        c.drawPath(path, p)
+        return bmp
+    }
+
+    private fun drawTvIcon(): Bitmap {
+        val (bmp, c) = newIconCanvas()
+        val p = strokePaint(Color.WHITE, 4.2f)
+        c.drawRoundRect(RectF(8f, 16f, 56f, 46f), 6f, 6f, p)
+        c.drawLine(22f, 52f, 42f, 52f, p)
+        c.drawLine(32f, 46f, 32f, 52f, p)
+        // Small play triangle inside TV
+        val tri = Path().apply {
+            moveTo(28f, 25f)
+            lineTo(28f, 37f)
+            lineTo(39f, 31f)
+            close()
+        }
+        c.drawPath(tri, fillPaint(Color.WHITE))
+        return bmp
+    }
+
+    private fun drawGearIcon(color: Int = Color.WHITE): Bitmap {
+        val (bmp, c) = newIconCanvas()
+        val p = strokePaint(color, 4.4f)
+        c.drawCircle(32f, 32f, 11f, p)
+        for (i in 0 until 8) {
+            val angle = Math.toRadians(i * 45.0)
+            val x1 = (32 + Math.cos(angle) * 16).toFloat()
+            val y1 = (32 + Math.sin(angle) * 16).toFloat()
+            val x2 = (32 + Math.cos(angle) * 23).toFloat()
+            val y2 = (32 + Math.sin(angle) * 23).toFloat()
+            c.drawLine(x1, y1, x2, y2, strokePaint(color, 6.2f))
+        }
+        return bmp
+    }
+
+    private fun drawRefreshIcon(): Bitmap {
+        val (bmp, c) = newIconCanvas()
+        val p = strokePaint(Color.WHITE, 4.6f)
+        c.drawArc(RectF(12f, 12f, 52f, 52f), 25f, 300f, false, p)
+        val arrow = Path().apply {
+            moveTo(44f, 10f)
+            lineTo(52f, 22f)
+            lineTo(39f, 22f)
+        }
+        c.drawPath(arrow, p)
+        return bmp
+    }
+
+    private fun drawLauncherIcon(): Bitmap {
+        val (bmp, c) = newIconCanvas()
+        val p = strokePaint(Color.WHITE, 4.8f)
+        val path = Path().apply {
+            moveTo(12f, 52f)
+            lineTo(32f, 12f)
+            lineTo(52f, 52f)
+            moveTo(20f, 39f)
+            lineTo(44f, 39f)
+        }
+        c.drawPath(path, p)
+        return bmp
+    }
+
+    private fun drawAndroidIcon(): Bitmap {
+        val (bmp, c) = newIconCanvas()
+        val p = strokePaint(Color.WHITE, 4.2f)
+        c.drawArc(RectF(14f, 22f, 50f, 58f), 180f, 180f, false, p)
+        c.drawLine(14f, 40f, 50f, 40f, p)
+        c.drawLine(22f, 24f, 16f, 14f, p)
+        c.drawLine(42f, 24f, 48f, 14f, p)
+        c.drawCircle(25f, 32f, 2.5f, fillPaint(Color.WHITE))
+        c.drawCircle(39f, 32f, 2.5f, fillPaint(Color.WHITE))
+        return bmp
+    }
+
+    // === WALLPAPER, HERO, OTT, APPS, NOW PLAYING ===
     private fun loadWallpaper() {
-        val wp = Prefs.getWallpaperUri(this)
-        if (wp.isEmpty()) {
+        val uriStr = Prefs.getWallpaperUri(this)
+        if (uriStr.isBlank()) {
+            ivWallpaper.visibility = View.GONE
             ivWallpaper.setImageDrawable(null)
             return
         }
         try {
-            contentResolver.openInputStream(Uri.parse(wp))?.use { stream ->
+            val uri = Uri.parse(uriStr)
+            contentResolver.openInputStream(uri)?.use { stream ->
                 val bmp = BitmapFactory.decodeStream(stream)
-                ivWallpaper.setImageBitmap(bmp)
+                if (bmp != null) {
+                    ivWallpaper.setImageBitmap(bmp)
+                    ivWallpaper.visibility = View.VISIBLE
+                }
             }
         } catch (_: Exception) {
-            ivWallpaper.setImageDrawable(null)
+            ivWallpaper.visibility = View.GONE
         }
     }
 
-    private fun loadOttPosters() {
-        TmdbHelper.fetchOttPosters { map ->
-            map.forEach { (cardKey, url) ->
-                TmdbHelper.loadBitmap(url) { bmp ->
-                    runOnUiThread {
-                        val iv = ottPosters[cardKey]
-                        if (iv != null && bmp != null) {
-                            iv.setImageBitmap(bmp)
-                        }
-                    }
-                }
-            }
-        }
+    private fun restartHeroTimer() {
+        handler.removeCallbacks(heroAutoSlide)
+        handler.postDelayed(heroAutoSlide, 6_000L)
     }
 
     private fun updateNowPlaying() {
@@ -536,34 +1082,29 @@ class MainActivity : AppCompatActivity() {
             val msm = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
             val comp = ComponentName(this, MediaNotificationListener::class.java)
             val sessions = msm.getActiveSessions(comp)
-            val activeStates = setOf(
-                PlaybackState.STATE_PLAYING,
-                PlaybackState.STATE_BUFFERING,
-                PlaybackState.STATE_CONNECTING,
-                PlaybackState.STATE_SKIPPING_TO_NEXT,
-                PlaybackState.STATE_SKIPPING_TO_PREVIOUS,
-                PlaybackState.STATE_PAUSED
-            )
-            val session = sessions.firstOrNull {
-                it.playbackState?.state == PlaybackState.STATE_PLAYING
-            } ?: sessions.firstOrNull {
-                it.playbackState?.state in activeStates
+            val target = sessions.firstOrNull {
+                val st = it.playbackState?.state
+                st == PlaybackState.STATE_PLAYING ||
+                    st == PlaybackState.STATE_BUFFERING ||
+                    st == PlaybackState.STATE_SKIPPING_TO_NEXT ||
+                    st == PlaybackState.STATE_SKIPPING_TO_PREVIOUS ||
+                    st == PlaybackState.STATE_PAUSED
             }
-            if (session != null) {
-                val meta = session.metadata
+            if (target != null) {
+                val meta = target.metadata
                 val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
                     ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
                     ?: "Now Playing"
                 val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
                     ?: meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
-                    ?: session.packageName.substringAfterLast('.')
-                val isPaused = session.playbackState?.state == PlaybackState.STATE_PAUSED
-                if (title != mediaDismissedTrack || !isPaused) {
-                    if (title != mediaDismissedTrack) mediaDismissedTrack = ""
-                    activeController = session
+                    ?: target.packageName.substringAfterLast('.')
+                val isPlaying = target.playbackState?.state == PlaybackState.STATE_PLAYING
+                if (title != mediaDismissedTrack) {
+                    mediaDismissedTrack = ""
+                    activeController = target
                     tvMediaTitle.text = title
-                    tvMediaSub.text = (if (isPaused) "Paused • " else "Now Playing • ") + artist
-                    btnMediaPlay.text = if (isPaused) "▶" else "⏸"
+                    tvMediaSub.text = if (isPlaying) "Now Playing • $artist" else "Paused • $artist"
+                    btnMediaPlay.text = if (isPlaying) "⏸" else "▶"
                     mediaBar.visibility = View.VISIBLE
                     return
                 }
@@ -581,8 +1122,21 @@ class MainActivity : AppCompatActivity() {
                 slides = list
                 heroIndex = 0
                 showHeroSlide()
-                handler.removeCallbacks(heroAutoSlide)
-                handler.postDelayed(heroAutoSlide, 6_000L)
+            }
+        }
+    }
+
+    private fun loadOttPosters() {
+        TmdbHelper.fetchOttPosters { map ->
+            runOnUiThread {
+                map.forEach { (key, url) ->
+                    val iv = ottBackdrops[key] ?: return@forEach
+                    TmdbHelper.loadBitmap(url) { bmp ->
+                        runOnUiThread {
+                            if (bmp != null) iv.setImageBitmap(bmp)
+                        }
+                    }
+                }
             }
         }
     }
@@ -606,31 +1160,24 @@ class MainActivity : AppCompatActivity() {
                     shape = GradientDrawable.OVAL
                     setColor(if (i == heroIndex) Color.WHITE else Color.parseColor("#64748B"))
                 }
-                layoutParams = LinearLayout.LayoutParams(dp(6), dp(6)).apply { marginEnd = dp(6) }
+                layoutParams = LinearLayout.LayoutParams(dp(6), dp(6)).apply { marginEnd = dp(5) }
             }
             dotsRow.addView(dot)
-        }
-    }
-
-    private fun orderedVisibleApps(): List<InstalledApp> {
-        val hidden = Prefs.getHiddenPackages(this)
-        val visible = AppUtils.getInstalledLaunchableApps(this).filter { !hidden.contains(it.packageName) }
-        val customOrder = Prefs.getAppOrder(this)
-        return if (customOrder.isEmpty()) {
-            visible
-        } else {
-            visible.sortedWith(compareBy<InstalledApp>(
-                { val idx = customOrder.indexOf(it.packageName); if (idx >= 0) idx else Int.MAX_VALUE },
-                { it.label.lowercase() }
-            ))
         }
     }
 
     private fun loadAppsRow() {
         appsRow.removeAllViews()
         val pm = packageManager
-        val fullList = orderedVisibleApps()
-        val apps = fullList.take(6)
+        val hidden = Prefs.getHiddenPackages(this)
+        val order = Prefs.getAppOrder(this)
+        val all = AppUtils.getInstalledLaunchableApps(this).filterNot { it.packageName in hidden }
+        val sorted = all.sortedWith(compareBy<AppEntry> {
+            val idx = order.indexOf(it.packageName)
+            if (idx >= 0) idx else Int.MAX_VALUE
+        }.thenBy { it.label.lowercase() })
+        val apps = sorted.take(6)
+
         apps.forEachIndexed { idx, app ->
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -639,9 +1186,10 @@ class MainActivity : AppCompatActivity() {
                 setPadding(dp(10), dp(10), dp(10), dp(10))
                 isFocusable = true
                 isClickable = true
+                isLongClickable = true
                 setOnClickListener { AppUtils.launchPackage(this@MainActivity, app.packageName) }
                 setOnLongClickListener {
-                    showHomeAppMenu(app, fullList)
+                    showHomeAppOptions(app.packageName, app.label, sorted.map { it.packageName }, idx)
                     true
                 }
                 layoutParams = LinearLayout.LayoutParams(0, dp(58), 1f).apply {
@@ -669,32 +1217,30 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showHomeAppMenu(app: InstalledApp, fullList: List<InstalledApp>) {
-        val options = arrayOf("← Move Left", "→ Move Right", "👁 Hide App")
+    private fun showHomeAppOptions(pkg: String, label: String, currentOrder: List<String>, idx: Int) {
+        val options = arrayOf("← डावीकडे हलवा (Move Left)", "→ उजवीकडे हलवा (Move Right)", "अ‍ॅप लपवा (Hide App)")
         AlertDialog.Builder(this)
-            .setTitle(app.label)
+            .setTitle(label)
             .setItems(options) { _, which ->
-                val pkgs = fullList.map { it.packageName }.toMutableList()
-                val idx = pkgs.indexOf(app.packageName)
+                val list = currentOrder.toMutableList()
                 when (which) {
                     0 -> if (idx > 0) {
-                        pkgs.removeAt(idx)
-                        pkgs.add(idx - 1, app.packageName)
-                        Prefs.setAppOrder(this, pkgs)
+                        val tmp = list[idx - 1]; list[idx - 1] = list[idx]; list[idx] = tmp
+                        Prefs.setAppOrder(this, list)
+                        loadAppsRow()
                     }
-                    1 -> if (idx >= 0 && idx < pkgs.lastIndex) {
-                        pkgs.removeAt(idx)
-                        pkgs.add(idx + 1, app.packageName)
-                        Prefs.setAppOrder(this, pkgs)
+                    1 -> if (idx < list.lastIndex) {
+                        val tmp = list[idx + 1]; list[idx + 1] = list[idx]; list[idx] = tmp
+                        Prefs.setAppOrder(this, list)
+                        loadAppsRow()
                     }
                     2 -> {
-                        Prefs.hidePackage(this, app.packageName)
-                        Toast.makeText(this, "${app.label} लपवले (Settings मध्ये Unhide करा)", Toast.LENGTH_SHORT).show()
+                        Prefs.hidePackage(this, pkg)
+                        Toast.makeText(this, "$label लपवले (Settings → Manage Hidden Apps)", Toast.LENGTH_SHORT).show()
+                        loadAppsRow()
                     }
                 }
-                loadAppsRow()
             }
-            .setNegativeButton("Cancel", null)
             .show()
     }
 
@@ -711,32 +1257,28 @@ class MainActivity : AppCompatActivity() {
         val frame = FrameLayout(this).apply {
             isFocusable = true
             isClickable = true
-            background = makeOttDrawable(spec.startHex, spec.endHex)
             clipToOutline = true
+            background = makeOttDrawable(spec.startHex, spec.endHex)
             setOnClickListener { spec.onClick() }
             layoutParams = LinearLayout.LayoutParams(0, dp(88), 1f).apply {
                 if (!isLast) marginEnd = dp(10)
             }
         }
-        val ivPoster = ImageView(this).apply {
+        val ivBg = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            alpha = 0.85f
+            alpha = 0.72f
         }
-        ottPosters[spec.title] = ivPoster
-        frame.addView(
-            ivPoster,
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-        )
-        val bottomScrim = View(this).apply {
+        ottBackdrops[spec.title] = ivBg
+        frame.addView(ivBg, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+
+        val scrim = View(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.TRANSPARENT, Color.argb(215, 7, 13, 23))
+                intArrayOf(Color.parseColor("#22000000"), Color.parseColor("#CC060A12"))
             ).apply { cornerRadius = dp(12).toFloat() }
         }
-        frame.addView(
-            bottomScrim,
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-        )
+        frame.addView(scrim, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+
         val tvTitle = TextView(this).apply {
             text = spec.title
             setTextColor(Color.WHITE)
@@ -773,29 +1315,6 @@ class MainActivity : AppCompatActivity() {
         WeatherNewsHelper.fetchNews { n -> runOnUiThread { tvNewsTicker.text = n } }
     }
 
-    private fun makeMinimalIcon(glyph: String, onClick: () -> Unit): TextView = TextView(this).apply {
-        text = glyph
-        setTextColor(Color.parseColor("#CBD5E1"))
-        textSize = 15f
-        gravity = Gravity.CENTER
-        isFocusable = true
-        isClickable = true
-        setPadding(dp(8), dp(6), dp(8), dp(6))
-        val states = StateListDrawable()
-        states.addState(
-            intArrayOf(android.R.attr.state_focused),
-            GradientDrawable().apply {
-                setColor(Color.parseColor("#3338BDF8"))
-                setStroke(dp(1), Color.parseColor("#38BDF8"))
-                cornerRadius = dp(18).toFloat()
-            }
-        )
-        states.addState(intArrayOf(), GradientDrawable().apply { setColor(Color.TRANSPARENT) })
-        background = states
-        setOnClickListener { onClick() }
-        layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(4) }
-    }
-
     private fun makeTinyCtl(glyph: String, onClick: () -> Unit): TextView = TextView(this).apply {
         text = glyph
         setTextColor(Color.WHITE)
@@ -803,15 +1322,16 @@ class MainActivity : AppCompatActivity() {
         gravity = Gravity.CENTER
         isFocusable = true
         isClickable = true
-        val states = StateListDrawable()
-        states.addState(
-            intArrayOf(android.R.attr.state_focused),
-            GradientDrawable().apply {
-                setColor(Color.parseColor("#0EA5E9"))
-                cornerRadius = dp(14).toFloat()
-            }
-        )
-        states.addState(intArrayOf(), GradientDrawable().apply { setColor(Color.TRANSPARENT) })
+        val states = StateListDrawable().apply {
+            addState(
+                intArrayOf(android.R.attr.state_focused),
+                GradientDrawable().apply {
+                    setColor(Color.parseColor("#0EA5E9"))
+                    cornerRadius = dp(14).toFloat()
+                }
+            )
+            addState(intArrayOf(), GradientDrawable().apply { setColor(Color.TRANSPARENT) })
+        }
         background = states
         setOnClickListener { onClick() }
         layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginStart = dp(2) }
@@ -823,7 +1343,7 @@ class MainActivity : AppCompatActivity() {
         textSize = 11f
         isFocusable = true
         isClickable = true
-        setPadding(dp(10), dp(4), dp(10), dp(4))
+        setPadding(dp(12), dp(5), dp(12), dp(5))
         background = makeCardDrawable("#131E30", "#2A3D58", "#38BDF8", 12)
         setOnClickListener { onClick() }
     }
