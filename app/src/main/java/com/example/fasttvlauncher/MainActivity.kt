@@ -3,6 +3,7 @@ package com.example.fasttvlauncher
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -11,6 +12,7 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -23,6 +25,8 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -30,6 +34,7 @@ import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var ivWallpaper: ImageView
     private lateinit var tvClock: TextView
     private lateinit var tvWeather: TextView
     private lateinit var tvHeroBadge: TextView
@@ -40,6 +45,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvNewsTicker: TextView
     private lateinit var appsRow: LinearLayout
     private lateinit var dotsRow: LinearLayout
+
+    // OTT card poster ImageViews keyed by card title ("ZEE5", "Hotstar", etc.)
+    private val ottPosters = mutableMapOf<String, ImageView>()
 
     // Center auto-show / auto-hide Now Playing bar
     private lateinit var mediaBar: LinearLayout
@@ -77,7 +85,9 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(buildUi())
+        loadWallpaper()
         loadFeatured()
+        loadOttPosters()
         refreshWeatherAndNews()
         OverlayWidgetService.startOrUpdate(this)
     }
@@ -88,6 +98,7 @@ class MainActivity : AppCompatActivity() {
         handler.post(clockTick)
         handler.removeCallbacks(heroAutoSlide)
         handler.postDelayed(heroAutoSlide, 6_000L)
+        loadWallpaper()
         loadAppsRow()
         refreshWeatherAndNews()
         updateNowPlaying()
@@ -96,7 +107,6 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         handler.removeCallbacks(clockTick)
         handler.removeCallbacks(heroAutoSlide)
-        // Hide mini player when opening another app
         mediaBar.visibility = View.INVISIBLE
         OverlayWidgetService.setLauncherVisible(this, false)
         super.onPause()
@@ -111,20 +121,35 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildUi(): View {
+        val outerFrame = FrameLayout(this)
+
+        // === FULL-SCREEN HOME WALLPAPER LAYER ===
+        ivWallpaper = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+        }
+        outerFrame.addView(
+            ivWallpaper,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        )
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(28), dp(14), dp(28), dp(12))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(
-                    Color.parseColor("#0B1424"),
-                    Color.parseColor("#070D17"),
-                    Color.parseColor("#060A12")
+                    Color.parseColor("#D80B1424"),
+                    Color.parseColor("#CC070D17"),
+                    Color.parseColor("#D8060A12")
                 )
             )
         }
+        outerFrame.addView(
+            root,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        )
 
-        // === TOP BAR: Minimal icons | Auto-show Now Playing Media Bar | Single-line Clock & Weather ===
+        // === TOP BAR ===
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -136,13 +161,15 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(makeMinimalIcon("⚙") { startActivity(Intent(this, SettingsActivity::class.java)) })
         topBar.addView(makeMinimalIcon("📺") { AppUtils.showTvInputDialog(this) })
         topBar.addView(makeMinimalIcon("↻") {
+            loadWallpaper()
             loadFeatured()
+            loadOttPosters()
             loadAppsRow()
             refreshWeatherAndNews()
             updateNowPlaying()
         })
 
-        // Center auto-show / auto-hide Now Playing bar
+        // Center Now Playing bar
         val centerWrap = FrameLayout(this)
         mediaBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -158,9 +185,7 @@ class MainActivity : AppCompatActivity() {
             typeface = Typeface.DEFAULT_BOLD
             setPadding(0, 0, dp(8), 0)
         }
-        val mediaTexts = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
+        val mediaTexts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         tvMediaTitle = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 12f
@@ -210,7 +235,6 @@ class MainActivity : AppCompatActivity() {
         )
         topBar.addView(centerWrap, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-        // Right single-line Clock | Date   Weather City
         tvClock = TextView(this).apply {
             setTextColor(Color.parseColor("#F1F5F9"))
             textSize = 13f
@@ -230,7 +254,7 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(tvWeather)
         root.addView(topBar)
 
-        // === HERO BANNER: New Movies / Series / Upcoming + OTT App Badge ===
+        // === HERO BANNER ===
         val heroFrame = FrameLayout(this).apply {
             isFocusable = true
             isClickable = true
@@ -270,21 +294,20 @@ class MainActivity : AppCompatActivity() {
 
         ivHeroBackdrop = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            alpha = 0.65f
+            alpha = 0.85f
         }
         heroFrame.addView(
             ivHeroBackdrop,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         )
 
-        // Dark left-to-right scrim for crisp readable text
         val scrim = View(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 intArrayOf(
                     Color.parseColor("#E60A1322"),
-                    Color.parseColor("#AA0E1B30"),
-                    Color.parseColor("#330EA5E9")
+                    Color.parseColor("#990E1B30"),
+                    Color.parseColor("#220EA5E9")
                 )
             ).apply { cornerRadius = dp(16).toFloat() }
         }
@@ -332,7 +355,6 @@ class MainActivity : AppCompatActivity() {
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         )
 
-        // Bottom-right OTT Provider badge
         tvHeroProvider = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 12f
@@ -350,7 +372,6 @@ class MainActivity : AppCompatActivity() {
                 .apply { setMargins(0, 0, dp(22), dp(16)) }
         )
 
-        // Left / Right arrows
         val btnPrev = TextView(this).apply {
             text = "‹"
             setTextColor(Color.parseColor("#CBD5E1"))
@@ -383,7 +404,7 @@ class MainActivity : AppCompatActivity() {
         )
         root.addView(heroFrame)
 
-        // === OTT RELEASES & QUICK RESUME ===
+        // === OTT RELEASES & QUICK RESUME (with real HD posters inside each card!) ===
         root.addView(sectionHeader("OTT Releases & Quick Resume"))
         val ottRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -414,13 +435,13 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(ottRow)
 
-        // === APPS ROW ===
+        // === APPS ROW (OK Long-Press -> Move / Hide!) ===
         val appsHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         appsHeader.addView(
-            sectionHeader("Apps"),
+            sectionHeader("Apps  (OK लाँग-प्रेस: Move / Hide)"),
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
         appsHeader.addView(makeSubtlePill("All Apps →") {
@@ -476,7 +497,38 @@ class MainActivity : AppCompatActivity() {
         ticker.addView(okHint)
         root.addView(ticker)
 
-        return root
+        return outerFrame
+    }
+
+    private fun loadWallpaper() {
+        val wp = Prefs.getWallpaperUri(this)
+        if (wp.isEmpty()) {
+            ivWallpaper.setImageDrawable(null)
+            return
+        }
+        try {
+            contentResolver.openInputStream(Uri.parse(wp))?.use { stream ->
+                val bmp = BitmapFactory.decodeStream(stream)
+                ivWallpaper.setImageBitmap(bmp)
+            }
+        } catch (_: Exception) {
+            ivWallpaper.setImageDrawable(null)
+        }
+    }
+
+    private fun loadOttPosters() {
+        TmdbHelper.fetchOttPosters { map ->
+            map.forEach { (cardKey, url) ->
+                TmdbHelper.loadBitmap(url) { bmp ->
+                    runOnUiThread {
+                        val iv = ottPosters[cardKey]
+                        if (iv != null && bmp != null) {
+                            iv.setImageBitmap(bmp)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun updateNowPlaying() {
@@ -517,7 +569,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         } catch (_: SecurityException) {
-            // Notification access not yet granted -> keep bar cleanly hidden
         } catch (_: Exception) {
         }
         activeController = null
@@ -561,10 +612,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun orderedVisibleApps(): List<InstalledApp> {
+        val hidden = Prefs.getHiddenPackages(this)
+        val visible = AppUtils.getInstalledLaunchableApps(this).filter { !hidden.contains(it.packageName) }
+        val customOrder = Prefs.getAppOrder(this)
+        return if (customOrder.isEmpty()) {
+            visible
+        } else {
+            visible.sortedWith(compareBy<InstalledApp>(
+                { val idx = customOrder.indexOf(it.packageName); if (idx >= 0) idx else Int.MAX_VALUE },
+                { it.label.lowercase() }
+            ))
+        }
+    }
+
     private fun loadAppsRow() {
         appsRow.removeAllViews()
         val pm = packageManager
-        val apps = AppUtils.getInstalledLaunchableApps(this).take(6)
+        val fullList = orderedVisibleApps()
+        val apps = fullList.take(6)
         apps.forEachIndexed { idx, app ->
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -574,6 +640,10 @@ class MainActivity : AppCompatActivity() {
                 isFocusable = true
                 isClickable = true
                 setOnClickListener { AppUtils.launchPackage(this@MainActivity, app.packageName) }
+                setOnLongClickListener {
+                    showHomeAppMenu(app, fullList)
+                    true
+                }
                 layoutParams = LinearLayout.LayoutParams(0, dp(58), 1f).apply {
                     if (idx < apps.lastIndex) marginEnd = dp(10)
                 }
@@ -599,6 +669,35 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun showHomeAppMenu(app: InstalledApp, fullList: List<InstalledApp>) {
+        val options = arrayOf("← Move Left", "→ Move Right", "👁 Hide App")
+        AlertDialog.Builder(this)
+            .setTitle(app.label)
+            .setItems(options) { _, which ->
+                val pkgs = fullList.map { it.packageName }.toMutableList()
+                val idx = pkgs.indexOf(app.packageName)
+                when (which) {
+                    0 -> if (idx > 0) {
+                        pkgs.removeAt(idx)
+                        pkgs.add(idx - 1, app.packageName)
+                        Prefs.setAppOrder(this, pkgs)
+                    }
+                    1 -> if (idx >= 0 && idx < pkgs.lastIndex) {
+                        pkgs.removeAt(idx)
+                        pkgs.add(idx + 1, app.packageName)
+                        Prefs.setAppOrder(this, pkgs)
+                    }
+                    2 -> {
+                        Prefs.hidePackage(this, app.packageName)
+                        Toast.makeText(this, "${app.label} लपवले (Settings मध्ये Unhide करा)", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                loadAppsRow()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private data class OttSpec(
         val title: String,
         val badgeText: String,
@@ -613,11 +712,31 @@ class MainActivity : AppCompatActivity() {
             isFocusable = true
             isClickable = true
             background = makeOttDrawable(spec.startHex, spec.endHex)
+            clipToOutline = true
             setOnClickListener { spec.onClick() }
             layoutParams = LinearLayout.LayoutParams(0, dp(88), 1f).apply {
                 if (!isLast) marginEnd = dp(10)
             }
         }
+        val ivPoster = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            alpha = 0.85f
+        }
+        ottPosters[spec.title] = ivPoster
+        frame.addView(
+            ivPoster,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        )
+        val bottomScrim = View(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.TRANSPARENT, Color.argb(215, 7, 13, 23))
+            ).apply { cornerRadius = dp(12).toFloat() }
+        }
+        frame.addView(
+            bottomScrim,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        )
         val tvTitle = TextView(this).apply {
             text = spec.title
             setTextColor(Color.WHITE)
