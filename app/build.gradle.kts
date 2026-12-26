@@ -3,26 +3,27 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val ciVersionCode = System.getenv("BUILD_VERSION_CODE")?.toIntOrNull() ?: 1
-val ciVersionName = System.getenv("BUILD_VERSION_NAME") ?: "1.0.$ciVersionCode"
+val tmdbKey = (System.getenv("TMDB_API_KEY") ?: "").replace("\"", "")
 
 android {
-    namespace = "com.shelke.fasttv"
+    namespace = "com.example.fasttvlauncher"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.shelke.fasttv"
-        minSdk = 23
+        applicationId = "com.example.fasttvlauncher"
+        minSdk = 26
         targetSdk = 34
-        versionCode = ciVersionCode
-        versionName = ciVersionName
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "2").toInt()
+        versionName = "2.0"
+        buildConfigField("String", "TMDB_API_KEY", "\"$tmdbKey\"")
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-        }
-        debug {
             isMinifyEnabled = false
         }
     }
@@ -38,10 +39,8 @@ android {
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    implementation("androidx.media3:media3-exoplayer:1.3.1")
-    implementation("androidx.media3:media3-exoplayer-hls:1.3.1")
-    implementation("androidx.media3:media3-ui:1.3.1")
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
+    implementation("androidx.media3:media3-ui:1.4.1")
 }
