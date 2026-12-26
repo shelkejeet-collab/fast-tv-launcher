@@ -70,7 +70,8 @@ object TmdbHelper {
                     val count = minOf(results.length(), 5)
                     for (i in 0 until count) {
                         val obj = results.getJSONObject(i)
-                        val title = obj.optString("title").ifEmpty { continue }
+                        val title = obj.optString("title")
+                        if (title.isEmpty()) continue
                         val release = obj.optString("release_date", "")
                         val rating = obj.optDouble("vote_average", 0.0)
                         val backdrop = obj.optString("backdrop_path", "")
