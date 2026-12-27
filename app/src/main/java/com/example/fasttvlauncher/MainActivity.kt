@@ -1138,11 +1138,23 @@ class MainActivity : AppCompatActivity() {
     private fun loadOttPosters() {
         TmdbHelper.fetchOttPosters { map ->
             runOnUiThread {
-                map.forEach { (key, url) ->
-                    val iv = ottBackdrops[key] ?: return@forEach
-                    TmdbHelper.loadBitmap(url) { bmp ->
+                val poolUrls = map.values.distinct().filter { it.isNotBlank() }
+                ottBackdrops.entries.forEachIndexed { idx, (key, iv) ->
+                    val primaryUrl = map[key]
+                        ?: if (key.contains("Hotstar", true)) map["JioHotstar"] ?: map["Hotstar"] else null
+                    val targetUrl = primaryUrl?.takeIf { it.isNotBlank() }
+                        ?: poolUrls.getOrNull(idx % poolUrls.size.coerceAtLeast(1))
+                        ?: return@forEachIndexed
+                    TmdbHelper.loadBitmap(targetUrl) { bmp ->
                         runOnUiThread {
-                            if (bmp != null) iv.setImageBitmap(bmp)
+                            if (bmp != null) {
+                                iv.setImageBitmap(bmp)
+                            } else {
+                                val alt = poolUrls.firstOrNull { it != targetUrl } ?: return@runOnUiThread
+                                TmdbHelper.loadBitmap(alt) { b2 ->
+                                    runOnUiThread { if (b2 != null) iv.setImageBitmap(b2) }
+                                }
+                            }
                         }
                     }
                 }
