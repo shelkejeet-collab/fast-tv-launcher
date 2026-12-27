@@ -19,40 +19,96 @@ data class FeaturedItem(
 object TmdbHelper {
     private val pool = Executors.newSingleThreadExecutor()
 
-    private fun fallbackSlides(reason: String = ""): List<FeaturedItem> {
-        val hint = if (reason.isNotBlank()) reason else "ZEE5  •  JioHotstar  •  Netflix  •  Prime Video"
-        return listOf(
-            FeaturedItem(
-                badge = "TOP 5 • WEB SERIES",
-                title = "नवीन वेब सिरीज व शो",
-                meta = hint,
-                providerName = "JioHotstar",
-                backdropUrl = "",
-                ottKey = "JioHotstar"
-            ),
-            FeaturedItem(
-                badge = "TRENDING ON OTT",
-                title = "नवीन मराठी व हिंदी चित्रपट",
-                meta = if (reason.isNotBlank()) reason else "Press OK to open OTT / Live TV",
-                providerName = "Netflix",
-                backdropUrl = "",
-                ottKey = "Netflix"
-            ),
-            FeaturedItem(
-                badge = "LIVE TV • SD FULL",
-                title = "मराठी व हिंदी लाइव्ह टीव्ही",
-                meta = "★ Favorites  •  Zero Ads  •  Press OK",
-                providerName = "Live TV",
-                backdropUrl = "",
-                ottKey = "LiveTV"
-            )
+    // Family-safe mainstream Indian OTT provider IDs on TMDB:
+    // 8=Netflix, 119=Prime Video, 122=Hotstar, 2336=JioHotstar, 232=ZEE5, 237=SonyLIV, 220=JioCinema
+    private const val SAFE_IN_PROVIDERS = "8|119|122|2336|232|237|220"
+
+    // Strict 18+ / adult / softcore keyword blocklist (checked on title, original_title, overview, provider)
+    private val BLOCKED_KEYWORDS = listOf(
+        "ullu", "charmsukh", "altbalaji", "altt", "kooku", "primeshots", "prime shots",
+        "fliz", "hunters", "besharams", "moodx", "mastram", "gandii baat", "gandi baat",
+        "palang", "bhabhi", "erotic", "uncut", "xxx", "porn", "nsfw", "softcore",
+        "adult", "18+", "seduct", "lust", "steamy", "sex ", "sexy", "nude", "nudity",
+        "kama", "kamasutra", "hot web", "bold", "intimate", "escort", "brothel", "stripper",
+        "playboy", "hentai", "r-rated", "nc-17"
+    )
+
+    // Blocked TMDB TV/Movie genres (10767=Talk not needed, etc. - keep core entertainment only)
+    private val BLOCKED_NETWORK_NAMES = listOf(
+        "ullu", "altbalaji", "altt", "kooku", "primeshots", "fliz", "hunters",
+        "besharams", "moodx", "nuefliks", "wow originals", "rabbit", "cineprime", "voovi"
+    )
+
+    private val FALLBACK_SLIDES = listOf(
+        FeaturedItem(
+            badge = "NEW • UPCOMING",
+            title = "नवीन मराठी व हिंदी चित्रपट",
+            meta = "ZEE5  •  JioHotstar  •  Netflix  •  Prime Video",
+            providerName = "ZEE5",
+            backdropUrl = "",
+            ottKey = "ZEE5"
+        ),
+        FeaturedItem(
+            badge = "WEB SERIES • OTT",
+            title = "लोकप्रिय फॅमिली वेब सिरीज",
+            meta = "Press OK to open OTT / Live TV",
+            providerName = "JioHotstar",
+            backdropUrl = "",
+            ottKey = "JioHotstar"
+        ),
+        FeaturedItem(
+            badge = "LIVE TV • HD",
+            title = "मराठी व हिंदी लाइव्ह टीव्ही",
+            meta = "★ Favorites  •  Zero Ads  •  Press OK",
+            providerName = "Live TV",
+            backdropUrl = "",
+            ottKey = "LiveTV"
         )
+    )
+
+    private fun isFamilySafe(obj: JSONObject, providerName: String = ""): Boolean {
+        if (obj.optBoolean("adult", false)) return false
+
+        val text = listOf(
+            obj.optString("title", ""),
+            obj.optString("name", ""),
+            obj.optString("original_title", ""),
+            obj.optString("original_name", ""),
+            obj.optString("overview", ""),
+            providerName
+        ).joinToString(" ").lowercase()
+
+        for (kw in BLOCKED_KEYWORDS) {
+            if (text.contains(kw)) return false
+        }
+        val provLow = providerName.lowercase()
+        for (net in BLOCKED_NETWORK_NAMES) {
+            if (provLow.contains(net)) return false
+        }
+        return true
+    }
+
+    private fun isSafeProviderName(providerName: String): Boolean {
+        if (providerName.isBlank()) return false
+        val low = providerName.lowercase()
+        for (net in BLOCKED_NETWORK_NAMES) {
+            if (low.contains(net)) return false
+        }
+        return true
+    }
+
+    private fun mapOttKey(provider: String): String = when {
+        provider.contains("Zee", true) -> "ZEE5"
+        provider.contains("Hotstar", true) || provider.contains("Jio", true) -> "JioHotstar"
+        provider.contains("Netflix", true) -> "Netflix"
+        provider.contains("Prime", true) || provider.contains("Amazon", true) -> "Prime Video"
+        else -> "LiveTV"
     }
 
     fun fetchFeatured(langPref: String, onDone: (List<FeaturedItem>) -> Unit) {
         val key = BuildConfig.TMDB_API_KEY.trim()
         if (key.isEmpty()) {
-            onDone(fallbackSlides("TMDB_API_KEY empty (len=0) — GitHub Secret तपासा"))
+            onDone(FALLBACK_SLIDES)
             return
         }
         pool.execute {
@@ -61,155 +117,141 @@ object TmdbHelper {
                     "Marathi" -> "mr"
                     "Hindi" -> "hi"
                     "EN" -> "en"
-                    else -> "hi%7Cmr"
+                    else -> "hi|mr"
                 }
 
                 val list = mutableListOf<FeaturedItem>()
                 val seenTitles = mutableSetOf<String>()
 
-                // 1) Top 5 New / Popular Web Series (India / Hindi + Marathi + fallback Trending TV)
-                val tvList = fetchTopWebSeries(key, origLang, seenTitles, maxCount = 5)
-                list.addAll(tvList)
+                // 1) Top 5 Family-Safe Indian Web Series (ONLY mainstream OTT providers)
+                try {
+                    val tvUrl = "https://api.themoviedb.org/3/discover/tv" +
+                        "?api_key=$key&include_adult=false&watch_region=IN" +
+                        "&with_watch_providers=$SAFE_IN_PROVIDERS" +
+                        "&with_original_language=$origLang" +
+                        "&sort_by=popularity.desc&vote_count.gte=5&page=1"
+                    val tvResults = JSONObject(WeatherNewsHelper.httpGet(tvUrl, 9_000)).optJSONArray("results")
+                    if (tvResults != null) {
+                        var added = 0
+                        for (i in 0 until tvResults.length()) {
+                            if (added >= 5) break
+                            val obj = tvResults.getJSONObject(i)
+                            val title = obj.optString("name").ifEmpty { continue }
+                            val backdrop = obj.optString("backdrop_path", "")
+                            if (backdrop.isEmpty() || !isFamilySafe(obj)) continue
+                            if (!seenTitles.add(title.lowercase())) continue
 
-                // 2) Trending on OTT (movies & shows trending this week)
-                val trendingList = fetchTrendingOnOtt(key, seenTitles, maxCount = 4)
-                list.addAll(trendingList)
+                            val id = obj.optInt("id", -1)
+                            val provider = if (id > 0) fetchInProvider(id, key, isTv = true) else "OTT"
+                            if (!isSafeProviderName(provider)) continue
 
-                // 3) New / Popular Marathi & Hindi Movies
-                val movieList = fetchNewMovies(key, origLang, seenTitles, maxCount = 3)
-                list.addAll(movieList)
-
-                onDone(if (list.isNotEmpty()) list else fallbackSlides("TMDB मधून स्लाईड्स आल्या नाहीत"))
-            } catch (e: Exception) {
-                onDone(fallbackSlides("TMDB error: ${e.javaClass.simpleName}"))
-            }
-        }
-    }
-
-    private fun fetchTopWebSeries(
-        key: String,
-        origLang: String,
-        seen: MutableSet<String>,
-        maxCount: Int
-    ): List<FeaturedItem> {
-        val out = mutableListOf<FeaturedItem>()
-        val urls = listOf(
-            "https://api.themoviedb.org/3/discover/tv?api_key=$key&watch_region=IN&sort_by=popularity.desc&with_original_language=$origLang&page=1",
-            "https://api.themoviedb.org/3/trending/tv/week?api_key=$key&region=IN"
-        )
-        for (url in urls) {
-            if (out.size >= maxCount) break
-            try {
-                val results = JSONObject(WeatherNewsHelper.httpGet(url, 9000)).optJSONArray("results") ?: continue
-                for (i in 0 until results.length()) {
-                    if (out.size >= maxCount) break
-                    val obj = results.getJSONObject(i)
-                    val title = obj.optString("name").ifEmpty { obj.optString("original_name") }.trim()
-                    if (title.isEmpty() || !seen.add(title.lowercase())) continue
-                    val backdrop = obj.optString("backdrop_path", "")
-                    if (backdrop.isEmpty()) continue
-                    val date = obj.optString("first_air_date", "")
-                    val rating = obj.optDouble("vote_average", 0.0)
-                    val id = obj.optInt("id", -1)
-                    val provider = if (id > 0) fetchInProvider(id, "tv", key) else "OTT"
-                    val ratingStr = if (rating > 0) "★ ${"%.1f".format(rating)}  •  " else ""
-                    val rank = out.size + 1
-                    out.add(
-                        FeaturedItem(
-                            badge = "WEB SERIES #$rank",
-                            title = title,
-                            meta = "$ratingStr${date.ifEmpty { "2026" }}  •  $provider",
-                            providerName = provider,
-                            backdropUrl = "https://image.tmdb.org/t/p/w780$backdrop",
-                            ottKey = mapOttKey(provider)
-                        )
-                    )
+                            val airDate = obj.optString("first_air_date", "")
+                            val rating = obj.optDouble("vote_average", 0.0)
+                            val ratingStr = if (rating > 0) "★ ${"%.1f".format(rating)} • " else ""
+                            list.add(
+                                FeaturedItem(
+                                    badge = "WEB SERIES #${added + 1}",
+                                    title = title,
+                                    meta = "$ratingStr${airDate.ifEmpty { "Series" }} • $provider",
+                                    providerName = provider,
+                                    backdropUrl = "https://image.tmdb.org/t/p/w780$backdrop",
+                                    ottKey = mapOttKey(provider)
+                                )
+                            )
+                            added++
+                        }
+                    }
+                } catch (_: Exception) {
                 }
+
+                // 2) Trending on OTT (movies from mainstream providers, U/UA safe)
+                try {
+                    val trendUrl = "https://api.themoviedb.org/3/discover/movie" +
+                        "?api_key=$key&include_adult=false&watch_region=IN" +
+                        "&with_watch_providers=$SAFE_IN_PROVIDERS" +
+                        "&certification_country=IN&certification.lte=UA" +
+                        "&with_original_language=$origLang" +
+                        "&sort_by=popularity.desc&vote_count.gte=5&page=1"
+                    val results = JSONObject(WeatherNewsHelper.httpGet(trendUrl, 9_000)).optJSONArray("results")
+                    if (results != null) {
+                        var added = 0
+                        for (i in 0 until results.length()) {
+                            if (added >= 4) break
+                            val obj = results.getJSONObject(i)
+                            val title = obj.optString("title").ifEmpty { continue }
+                            val backdrop = obj.optString("backdrop_path", "")
+                            if (backdrop.isEmpty() || !isFamilySafe(obj)) continue
+                            if (!seenTitles.add(title.lowercase())) continue
+
+                            val id = obj.optInt("id", -1)
+                            val provider = if (id > 0) fetchInProvider(id, key, isTv = false) else "OTT"
+                            if (!isSafeProviderName(provider)) continue
+
+                            val release = obj.optString("release_date", "")
+                            val rating = obj.optDouble("vote_average", 0.0)
+                            val ratingStr = if (rating > 0) "★ ${"%.1f".format(rating)} • " else ""
+                            list.add(
+                                FeaturedItem(
+                                    badge = "TRENDING ON OTT",
+                                    title = title,
+                                    meta = "$ratingStr${release.ifEmpty { "Movie" }} • $provider",
+                                    providerName = provider,
+                                    backdropUrl = "https://image.tmdb.org/t/p/w780$backdrop",
+                                    ottKey = mapOttKey(provider)
+                                )
+                            )
+                            added++
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+
+                // 3) New / Upcoming Family-Safe Movies (U/UA certification)
+                try {
+                    val newUrl = "https://api.themoviedb.org/3/discover/movie" +
+                        "?api_key=$key&include_adult=false&region=IN" +
+                        "&certification_country=IN&certification.lte=UA" +
+                        "&with_original_language=$origLang" +
+                        "&sort_by=primary_release_date.desc&page=1"
+                    val results = JSONObject(WeatherNewsHelper.httpGet(newUrl, 9_000)).optJSONArray("results")
+                    if (results != null) {
+                        var added = 0
+                        for (i in 0 until results.length()) {
+                            if (added >= 3) break
+                            val obj = results.getJSONObject(i)
+                            val title = obj.optString("title").ifEmpty { continue }
+                            val backdrop = obj.optString("backdrop_path", "")
+                            if (backdrop.isEmpty() || !isFamilySafe(obj)) continue
+                            if (!seenTitles.add(title.lowercase())) continue
+
+                            val id = obj.optInt("id", -1)
+                            val provider = if (id > 0) fetchInProvider(id, key, isTv = false) else "Coming Soon"
+                            if (!isSafeProviderName(provider)) continue
+
+                            val release = obj.optString("release_date", "")
+                            val rating = obj.optDouble("vote_average", 0.0)
+                            val ratingStr = if (rating > 0) "★ ${"%.1f".format(rating)} • " else ""
+                            list.add(
+                                FeaturedItem(
+                                    badge = "NEW MOVIE",
+                                    title = title,
+                                    meta = "$ratingStr${release.ifEmpty { "2026" }} • $provider",
+                                    providerName = provider,
+                                    backdropUrl = "https://image.tmdb.org/t/p/w780$backdrop",
+                                    ottKey = mapOttKey(provider)
+                                )
+                            )
+                            added++
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+
+                onDone(if (list.isNotEmpty()) list else FALLBACK_SLIDES)
             } catch (_: Exception) {
+                onDone(FALLBACK_SLIDES)
             }
         }
-        return out
-    }
-
-    private fun fetchTrendingOnOtt(
-        key: String,
-        seen: MutableSet<String>,
-        maxCount: Int
-    ): List<FeaturedItem> {
-        val out = mutableListOf<FeaturedItem>()
-        try {
-            val url = "https://api.themoviedb.org/3/trending/all/week?api_key=$key&region=IN"
-            val results = JSONObject(WeatherNewsHelper.httpGet(url, 9000)).optJSONArray("results") ?: return out
-            for (i in 0 until results.length()) {
-                if (out.size >= maxCount) break
-                val obj = results.getJSONObject(i)
-                val mediaType = obj.optString("media_type", "movie")
-                if (mediaType != "movie" && mediaType != "tv") continue
-                val title = (if (mediaType == "tv") obj.optString("name") else obj.optString("title")).trim()
-                if (title.isEmpty() || !seen.add(title.lowercase())) continue
-                val backdrop = obj.optString("backdrop_path", "")
-                if (backdrop.isEmpty()) continue
-                val date = if (mediaType == "tv") obj.optString("first_air_date", "") else obj.optString("release_date", "")
-                val rating = obj.optDouble("vote_average", 0.0)
-                val id = obj.optInt("id", -1)
-                val provider = if (id > 0) fetchInProvider(id, mediaType, key) else "OTT"
-                val ratingStr = if (rating > 0) "★ ${"%.1f".format(rating)}  •  " else ""
-                val kind = if (mediaType == "tv") "Web Series" else "Movie"
-                out.add(
-                    FeaturedItem(
-                        badge = "TRENDING ON OTT",
-                        title = title,
-                        meta = "$ratingStr$kind  •  ${date.ifEmpty { "2026" }}  •  $provider",
-                        providerName = provider,
-                        backdropUrl = "https://image.tmdb.org/t/p/w780$backdrop",
-                        ottKey = mapOttKey(provider)
-                    )
-                )
-            }
-        } catch (_: Exception) {
-        }
-        return out
-    }
-
-    private fun fetchNewMovies(
-        key: String,
-        origLang: String,
-        seen: MutableSet<String>,
-        maxCount: Int
-    ): List<FeaturedItem> {
-        val out = mutableListOf<FeaturedItem>()
-        try {
-            val url = "https://api.themoviedb.org/3/discover/movie" +
-                "?api_key=$key&region=IN&sort_by=popularity.desc" +
-                "&with_original_language=$origLang&page=1"
-            val results = JSONObject(WeatherNewsHelper.httpGet(url, 9000)).optJSONArray("results") ?: return out
-            for (i in 0 until results.length()) {
-                if (out.size >= maxCount) break
-                val obj = results.getJSONObject(i)
-                val title = obj.optString("title").trim()
-                if (title.isEmpty() || !seen.add(title.lowercase())) continue
-                val backdrop = obj.optString("backdrop_path", "")
-                if (backdrop.isEmpty()) continue
-                val release = obj.optString("release_date", "")
-                val rating = obj.optDouble("vote_average", 0.0)
-                val id = obj.optInt("id", -1)
-                val provider = if (id > 0) fetchInProvider(id, "movie", key) else "OTT"
-                val ratingStr = if (rating > 0) "★ ${"%.1f".format(rating)}  •  " else ""
-                val badge = if (release > "2026-12-26") "UPCOMING MOVIE" else "NEW RELEASE"
-                out.add(
-                    FeaturedItem(
-                        badge = badge,
-                        title = title,
-                        meta = "$ratingStr${release.ifEmpty { "2026" }}",
-                        providerName = provider,
-                        backdropUrl = "https://image.tmdb.org/t/p/w780$backdrop",
-                        ottKey = mapOttKey(provider)
-                    )
-                )
-            }
-        } catch (_: Exception) {
-        }
-        return out
     }
 
     fun fetchOttPosters(onDone: (Map<String, String>) -> Unit) {
@@ -220,76 +262,99 @@ object TmdbHelper {
         }
         pool.execute {
             val map = mutableMapOf<String, String>()
-            val providers = listOf(
+            val usedBackdrops = mutableSetOf<String>()
+
+            val specs = listOf(
                 "ZEE5" to listOf("232"),
                 "Hotstar" to listOf("122", "2336", "337"),
                 "Netflix" to listOf("8"),
                 "Prime" to listOf("119")
             )
-            for ((name, pids) in providers) {
-                var found = ""
-                for (pid in pids) {
-                    if (found.isNotEmpty()) break
-                    for (type in listOf("movie", "tv")) {
-                        if (found.isNotEmpty()) break
-                        try {
-                            val url = "https://api.themoviedb.org/3/discover/$type" +
-                                "?api_key=$key&watch_region=IN&with_watch_providers=$pid&sort_by=popularity.desc&page=1"
-                            val results = JSONObject(WeatherNewsHelper.httpGet(url, 8000)).optJSONArray("results") ?: continue
-                            for (i in 0 until minOf(results.length(), 10)) {
-                                val b = results.getJSONObject(i).optString("backdrop_path", "")
-                                if (b.isNotEmpty()) {
-                                    found = "https://image.tmdb.org/t/p/w500$b"
-                                    break
-                                }
-                            }
-                        } catch (_: Exception) {
+
+            for ((label, ids) in specs) {
+                val found = findPosterForProviders(key, ids, usedBackdrops)
+                if (found.isNotEmpty()) {
+                    map[label] = found
+                    usedBackdrops.add(found)
+                }
+            }
+
+            // Extra fallback for any missing OTT card (e.g. Hotstar) using family-safe trending
+            val missing = specs.map { it.first }.filter { !map.containsKey(it) }
+            if (missing.isNotEmpty()) {
+                try {
+                    val trendUrl = "https://api.themoviedb.org/3/trending/all/week?api_key=$key&include_adult=false"
+                    val arr = JSONObject(WeatherNewsHelper.httpGet(trendUrl, 7_000)).optJSONArray("results")
+                    if (arr != null) {
+                        var mi = 0
+                        for (i in 0 until arr.length()) {
+                            if (mi >= missing.size) break
+                            val obj = arr.getJSONObject(i)
+                            if (!isFamilySafe(obj)) continue
+                            val bp = obj.optString("backdrop_path", "")
+                            if (bp.isEmpty()) continue
+                            val full = "https://image.tmdb.org/t/p/w500$bp"
+                            if (usedBackdrops.contains(full)) continue
+                            map[missing[mi]] = full
+                            usedBackdrops.add(full)
+                            mi++
                         }
                     }
+                } catch (_: Exception) {
                 }
-                if (found.isNotEmpty()) map[name] = found
             }
-            try {
-                val url = "https://api.themoviedb.org/3/trending/all/week?api_key=$key&region=IN"
-                val results = JSONObject(WeatherNewsHelper.httpGet(url, 8000)).optJSONArray("results")
-                if (results != null) {
-                    val paths = mutableListOf<String>()
-                    for (i in 0 until minOf(results.length(), 12)) {
-                        val b = results.getJSONObject(i).optString("backdrop_path", "")
-                        if (b.isNotEmpty()) paths.add("https://image.tmdb.org/t/p/w500$b")
-                    }
-                    if (paths.size >= 1) map["SmartTube"] = paths[0]
-                    if (paths.size >= 2) map["Live News"] = paths[1]
-                    if (!map.containsKey("Hotstar") && paths.size >= 3) map["Hotstar"] = paths[2]
-                }
-            } catch (_: Exception) {
-            }
+
+            // Mirror keys so either name works
+            map["Hotstar"]?.let { map["JioHotstar"] = it }
+            map["Prime"]?.let { map["Prime Video"] = it }
+
             onDone(map)
         }
     }
 
-    private fun fetchInProvider(id: Int, mediaType: String, apiKey: String): String {
+    private fun findPosterForProviders(
+        key: String,
+        providerIds: List<String>,
+        used: Set<String>
+    ): String {
+        for (pid in providerIds) {
+            for (kind in listOf("movie", "tv")) {
+                try {
+                    val url = "https://api.themoviedb.org/3/discover/$kind" +
+                        "?api_key=$key&include_adult=false&watch_region=IN" +
+                        "&with_watch_providers=$pid&sort_by=popularity.desc&page=1"
+                    val arr = JSONObject(WeatherNewsHelper.httpGet(url, 7_000)).optJSONArray("results") ?: continue
+                    val limit = minOf(arr.length(), 10)
+                    for (i in 0 until limit) {
+                        val obj = arr.getJSONObject(i)
+                        if (!isFamilySafe(obj)) continue
+                        val bp = obj.optString("backdrop_path", "")
+                        if (bp.isEmpty()) continue
+                        val full = "https://image.tmdb.org/t/p/w500$bp"
+                        if (!used.contains(full)) return full
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        return ""
+    }
+
+    private fun fetchInProvider(id: Int, apiKey: String, isTv: Boolean): String {
         return try {
-            val url = "https://api.themoviedb.org/3/$mediaType/$id/watch/providers?api_key=$apiKey"
-            val inObj = JSONObject(WeatherNewsHelper.httpGet(url, 6000))
+            val type = if (isTv) "tv" else "movie"
+            val url = "https://api.themoviedb.org/3/$type/$id/watch/providers?api_key=$apiKey"
+            val inObj = JSONObject(WeatherNewsHelper.httpGet(url, 6_000))
                 .optJSONObject("results")?.optJSONObject("IN")
             val flat = inObj?.optJSONArray("flatrate")
             if (flat != null && flat.length() > 0) {
-                flat.getJSONObject(0).optString("provider_name", "OTT")
+                flat.getJSONObject(0).optString("provider_name", "Coming Soon")
             } else {
                 "Coming Soon"
             }
         } catch (_: Exception) {
             "Coming Soon"
         }
-    }
-
-    private fun mapOttKey(provider: String): String = when {
-        provider.contains("Zee", true) -> "ZEE5"
-        provider.contains("Hotstar", true) || provider.contains("Jio", true) -> "JioHotstar"
-        provider.contains("Netflix", true) -> "Netflix"
-        provider.contains("Prime", true) || provider.contains("Amazon", true) -> "Prime Video"
-        else -> "LiveTV"
     }
 
     fun loadBitmap(urlStr: String, onDone: (Bitmap?) -> Unit) {
