@@ -1,5 +1,6 @@
 package com.example.fasttvlauncher
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -13,8 +14,10 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -22,52 +25,76 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import java.util.Locale
 import java.util.concurrent.Executors
 
 class IptvActivity : AppCompatActivity() {
 
-    private var player: ExoPlayer? = null
-    private lateinit var playerView: PlayerView
-    private lateinit var guideOverlay: LinearLayout
-    private lateinit var sidebarCol: LinearLayout
-    private lateinit var channelCol: LinearLayout
-    private lateinit var tvStatus: TextView
+    private val pool = Executors.newSingleThreadExecutor()
+    private val handler = Handler(Looper.getMainLooper())
+    private val localPrefs by lazy { getSharedPreferences("fast_tv_launcher_prefs", Context.MODE_PRIVATE) }
 
-    // Bottom OSD Bar
+    private lateinit var playerView: PlayerView
+    private lateinit var spinner: ProgressBar
     private lateinit var osdBar: LinearLayout
     private lateinit var tvOsdNum: TextView
     private lateinit var tvOsdTitle: TextView
     private lateinit var tvOsdSub: TextView
-    private lateinit var btnOsdZoom: TextView
-    private lateinit var btnOsdFav: TextView
 
-    private val pool = Executors.newSingleThreadExecutor()
-    private val handler = Handler(Looper.getMainLooper())
-    private val osdAutoHide = Runnable {
+    private lateinit var btnAv: TextView
+    private lateinit var btnReloadOsd: TextView
+    private lateinit var btnZoom: TextView
+    private lateinit var btnFavOsd: TextView
+    private lateinit var btnSettingsOsd: TextView
+    private lateinit var btnListOsd: TextView
+
+    private lateinit var guideOverlay: FrameLayout
+    private lateinit var catContainer: LinearLayout
+    private lateinit var chContainer: LinearLayout
+    private lateinit var tvGuideHeader: TextView
+
+    private var player: ExoPlayer? = null
+    private var trackSelector: DefaultTrackSelector? = null
+
+    private var allChannels: List<ChannelItem> = emptyList()
+    private var currentList: List<ChannelItem> = emptyList()
+    private var currentChannel: ChannelItem? = null
+    private var currentIndex = -1
+    private var activeTab = "Fav"
+    private var forcedInitialTab: String? = null
+    private var focusChannelUrl: String? = null
+
+    private val hideOsdRunnable = Runnable {
         if (guideOverlay.visibility != View.VISIBLE) {
             osdBar.visibility = View.GONE
+            playerView.requestFocus()
         }
     }
 
-    private var allChannels: MutableList<ChannelItem> = mutableListOf()
-    private var visibleChannels: List<ChannelItem> = emptyList()
-    private var currentChannel: ChannelItem? = null
-    private var activeTab = "Marathi"
-
-    private val tabs = listOf("Fav", "All", "Marathi", "Hindi", "News", "Entertainment", "Sports", "Movies")
+    private val tabs = listOf(
+        "Fav" to "★ Fav",
+        "All" to "All",
+        "Marathi" to "Marathi",
+        "Hindi" to "Hindi",
+        "News" to "News",
+        "Entertainment" to "Entertainment",
+        "Sports" to "Sports",
+        "Movies" to "Movies"
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        forcedInitialTab = intent?.getStringExtra("initial_tab")?.takeIf { it.isNotBlank() }
+
         setContentView(buildUi())
         initPlayer()
-        loadPlaylist(autoPlayFirst = true)
+        loadPlaylist(showGuideWhenReady = true)
     }
 
     override fun onResume() {
@@ -82,736 +109,791 @@ class IptvActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        handler.removeCallbacks(osdAutoHide)
+        handler.removeCallbacks(hideOsdRunnable)
         player?.release()
         player = null
-        pool.shutdown()
+        pool.shutdownNow()
         super.onDestroy()
     }
 
     private fun buildUi(): View {
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
-            isFocusable = true
         }
 
-        // Full-screen ExoPlayer
+        // Video surface
         playerView = PlayerView(this).apply {
             useController = false
-            keepScreenOn = true
             isFocusable = true
-            isClickable = true
-            setOnClickListener {
-                if (guideOverlay.visibility == View.VISIBLE) {
-                    hideGuide()
-                } else {
-                    showOsd(autoHide = true)
-                }
-            }
+            isFocusableInTouchMode = true
+            applyResizeMode()
         }
-        root.addView(
-            playerView,
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-        )
+        root.addView(playerView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
-        // Status overlay when loading/error
-        tvStatus = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            gravity = Gravity.CENTER
-            setPadding(dp(16), dp(8), dp(16), dp(8))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#CC0F172A"))
-                cornerRadius = dp(10).toFloat()
-            }
-            text = "चॅनेल लोड होत आहेत…"
-            visibility = View.GONE
-        }
-        root.addView(
-            tvStatus,
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
-        )
+        // Buffering spinner
+        spinner = ProgressBar(this).apply { visibility = View.GONE }
+        root.addView(spinner, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER))
 
-        // === COMPACT 2-COLUMN LEFT GUIDE OVERLAY (TiviMate / Sketch Style!) ===
-        guideOverlay = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-            visibility = View.GONE
-        }
-
-        // Column 1: Slim Vertical Sidebar Box (Fav / All / Marathi / Hindi / Categories / Reload / Home)
-        val sidebarWrap = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(10), dp(8), dp(10))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#EC0D1729"))
-                setStroke(dp(1), Color.parseColor("#334155"))
-                cornerRadius = dp(12).toFloat()
-            }
-        }
-        val sideScroll = ScrollView(this)
-        sidebarCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        sideScroll.addView(sidebarCol)
-        sidebarWrap.addView(sideScroll, LinearLayout.LayoutParams(dp(116), LinearLayout.LayoutParams.MATCH_PARENT))
-        guideOverlay.addView(
-            sidebarWrap,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT)
-                .apply { marginEnd = dp(8) }
-        )
-
-        // Column 2: Compact Channel List Box
-        val chanWrap = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#E60F1C33"))
-                setStroke(dp(1), Color.parseColor("#334155"))
-                cornerRadius = dp(12).toFloat()
-            }
-        }
-        val listHdr = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), 0, dp(4), dp(8))
-        }
-        val hdrTitle = TextView(this).apply {
-            text = "Live TV Channels"
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        val hdrClose = makeTinyBtn("✕") { hideGuide() }
-        listHdr.addView(hdrTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        listHdr.addView(hdrClose)
-        chanWrap.addView(listHdr)
-
-        val chanHint = TextView(this).apply {
-            text = "OK: प्ले • लाँग-प्रेस: Move ↑/↓ / ★"
-            setTextColor(Color.parseColor("#94A3B8"))
-            textSize = 10f
-            setPadding(dp(4), 0, dp(4), dp(6))
-        }
-        chanWrap.addView(chanHint)
-
-        val chanScroll = ScrollView(this)
-        channelCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        chanScroll.addView(channelCol)
-        chanWrap.addView(chanScroll, LinearLayout.LayoutParams(dp(278), 0, 1f))
-
-        guideOverlay.addView(
-            chanWrap,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT)
-        )
-
-        root.addView(
-            guideOverlay,
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START)
-        )
-
-        // === BOTTOM OSD BAR (Auto-hides after 5.5s!) ===
+        // === POLISHED BOTTOM HORIZONTAL OSD BAR ===
         osdBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(9), dp(14), dp(9))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#E60B1324"))
-                setStroke(dp(1), Color.parseColor("#334155"))
-                cornerRadius = dp(12).toFloat()
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#EC0B1424"))
+                setStroke(dp(1), Color.parseColor("#475569"))
             }
+            setPadding(dp(16), dp(12), dp(16), dp(12))
             visibility = View.GONE
+            descendantFocusability = LinearLayout.FOCUS_AFTER_DESCENDANTS
         }
 
         tvOsdNum = TextView(this).apply {
             text = "01"
             setTextColor(Color.WHITE)
-            textSize = 13f
+            textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding(dp(10), dp(5), dp(10), dp(5))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#0284C7"))
                 cornerRadius = dp(8).toFloat()
+                setColor(Color.parseColor("#2563EB"))
             }
+            setPadding(dp(10), dp(6), dp(10), dp(6))
         }
-        val osdInfo = LinearLayout(this).apply {
+        osdBar.addView(tvOsdNum, LinearLayout.LayoutParams(dp(48), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = dp(12)
+        })
+
+        val infoCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), 0, dp(10), 0)
         }
         tvOsdTitle = TextView(this).apply {
             text = "Live TV"
             setTextColor(Color.WHITE)
-            textSize = 14f
+            textSize = 16f
             typeface = Typeface.DEFAULT_BOLD
-            isSingleLine = true
+            maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
         tvOsdSub = TextView(this).apply {
-            text = "Live Broadcast"
-            setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 11f
-            isSingleLine = true
+            text = "Live • Ready"
+            setTextColor(Color.parseColor("#93C5FD"))
+            textSize = 12f
+            maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
-        osdInfo.addView(tvOsdTitle)
-        osdInfo.addView(tvOsdSub)
+        infoCol.addView(tvOsdTitle)
+        infoCol.addView(tvOsdSub)
+        osdBar.addView(infoCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginEnd = dp(14)
+        })
 
-        val btnOsdAv = makeOsdPill("♪ A/V") {
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        btnAv = makeOsdButton("♪ A/V") {
+            resetOsdTimer()
             showAudioVideoDialog()
-            scheduleOsdHide()
         }
-        val btnOsdReload = makeOsdPill("↻") {
-            reloadCurrentChannel()
-            scheduleOsdHide()
+        btnReloadOsd = makeOsdButton("↻ Reload") {
+            resetOsdTimer()
+            currentChannel?.let { playChannel(it, showOsdAfter = true) }
         }
-        btnOsdZoom = makeOsdPill("↔ Zoom") {
-            cycleZoomMode()
-            scheduleOsdHide()
+        btnZoom = makeOsdButton("↔ Full") {
+            resetOsdTimer()
+            val next = (Prefs.getVideoResizeMode(this) + 1) % 3
+            Prefs.setVideoResizeMode(this, next)
+            applyResizeMode()
+            updateZoomLabel()
         }
-        btnOsdFav = makeOsdPill("☆ Fav") {
+        btnFavOsd = makeOsdButton("★ Fav") {
+            resetOsdTimer()
             currentChannel?.let { ch ->
                 val added = Prefs.toggleFavorite(this, ch.url)
-                Toast.makeText(this, if (added) "★ Favorite मध्ये जोडले" else "Favorite मधून काढले", Toast.LENGTH_SHORT).show()
-                updateOsdFavLabel()
-                renderChannels()
+                Toast.makeText(
+                    this,
+                    if (added) "★ ${ch.name} Favorites मध्ये जोडले" else "${ch.name} Favorites मधून काढले",
+                    Toast.LENGTH_SHORT
+                ).show()
+                updateFavButtonLabel()
+                if (activeTab == "Fav") renderChannels()
             }
-            scheduleOsdHide()
         }
-        val btnOsdSettings = makeOsdPill("⚙") {
+        btnSettingsOsd = makeOsdButton("⚙ Set") {
+            handler.removeCallbacks(hideOsdRunnable)
             startActivity(Intent(this, SettingsActivity::class.java))
         }
-        val btnOsdList = makeOsdPill("☰ List") {
-            showGuide()
+        btnListOsd = makeOsdButton("≡ List") {
+            openGuide()
         }
 
-        osdBar.addView(tvOsdNum)
-        osdBar.addView(osdInfo, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        osdBar.addView(btnOsdAv)
-        osdBar.addView(btnOsdReload)
-        osdBar.addView(btnOsdZoom)
-        osdBar.addView(btnOsdFav)
-        osdBar.addView(btnOsdSettings)
-        osdBar.addView(btnOsdList)
+        val osdButtons = listOf(btnAv, btnReloadOsd, btnZoom, btnFavOsd, btnSettingsOsd, btnListOsd)
+        osdButtons.forEachIndexed { idx, btn ->
+            btn.id = View.generateViewId()
+            btnRow.addView(btn)
+            if (idx < osdButtons.lastIndex) {
+                btn.layoutParams = (btn.layoutParams as LinearLayout.LayoutParams).apply {
+                    marginEnd = dp(8)
+                }
+            }
+        }
+        // Explicit left/right focus chaining so remote D-pad never gets lost
+        for (i in osdButtons.indices) {
+            osdButtons[i].nextFocusLeftId = osdButtons[if (i == 0) osdButtons.lastIndex else i - 1].id
+            osdButtons[i].nextFocusRightId = osdButtons[if (i == osdButtons.lastIndex) 0 else i + 1].id
+        }
 
-        root.addView(
-            osdBar,
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
-                .apply { setMargins(dp(18), 0, dp(18), dp(14)) }
-        )
+        osdBar.addView(btnRow)
+        val osdLp = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM
+        ).apply {
+            setMargins(dp(20), 0, dp(20), dp(18))
+        }
+        root.addView(osdBar, osdLp)
 
+        // === COMPACT 2-COLUMN LIVE TV GUIDE (Matches Sketch) ===
+        guideOverlay = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#88000000"))
+            visibility = View.GONE
+            isClickable = true
+        }
+
+        val guideCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#F00B1424"))
+                setStroke(dp(1), Color.parseColor("#334155"))
+            }
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+
+        // Left vertical slim sub-box
+        val catScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#CC111C30"))
+                setStroke(dp(1), Color.parseColor("#334155"))
+            }
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        catContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        catScroll.addView(catContainer)
+        guideCard.addView(catScroll, LinearLayout.LayoutParams(dp(152), LinearLayout.LayoutParams.MATCH_PARENT).apply {
+            marginEnd = dp(10)
+        })
+
+        // Right compact channel list box
+        val rightCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#CC111C30"))
+                setStroke(dp(1), Color.parseColor("#334155"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        tvGuideHeader = TextView(this).apply {
+            text = "Loading channels..."
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(4), 0, 0, dp(8))
+        }
+        rightCol.addView(tvGuideHeader)
+
+        val chScroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        chContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        chScroll.addView(chContainer)
+        rightCol.addView(chScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        guideCard.addView(rightCol, LinearLayout.LayoutParams(dp(380), LinearLayout.LayoutParams.MATCH_PARENT))
+
+        val guideLp = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            dp(470),
+            Gravity.START or Gravity.CENTER_VERTICAL
+        ).apply {
+            marginStart = dp(24)
+        }
+        guideOverlay.addView(guideCard, guideLp)
+        root.addView(guideOverlay, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+
+        updateZoomLabel()
         return root
     }
 
     private fun initPlayer() {
-        player = ExoPlayer.Builder(this).build().also { p ->
-            playerView.player = p
-            applyResizeMode(Prefs.getVideoResizeMode(this))
-            p.addListener(object : Player.Listener {
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    runOnUiThread {
-                        when (playbackState) {
-                            Player.STATE_BUFFERING -> {
-                                tvStatus.text = "लोड होत आहे…"
-                                tvStatus.visibility = View.VISIBLE
+        trackSelector = DefaultTrackSelector(this)
+        player = ExoPlayer.Builder(this)
+            .setTrackSelector(trackSelector!!)
+            .build().also { exo ->
+                playerView.player = exo
+                exo.addListener(object : Player.Listener {
+                    override fun onPlaybackStateChanged(state: Int) {
+                        spinner.visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
+                        if (state == Player.STATE_READY) {
+                            currentChannel?.let {
+                                tvOsdSub.text = "Live • ${it.group.ifBlank { "TV" }} • Playing"
                             }
-                            Player.STATE_READY -> {
-                                tvStatus.visibility = View.GONE
-                            }
-                            else -> {}
                         }
                     }
-                }
+                })
+            }
+    }
 
-                override fun onPlayerError(error: PlaybackException) {
-                    runOnUiThread {
-                        tvStatus.text = "स्ट्रीम उपलब्ध नाही — ↻ Reload किंवा दुसरे चॅनेल निवडा"
-                        tvStatus.visibility = View.VISIBLE
-                    }
-                }
-            })
+    private fun applyResizeMode() {
+        playerView.resizeMode = when (Prefs.getVideoResizeMode(this)) {
+            Prefs.MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+            Prefs.MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            else -> AspectRatioFrameLayout.RESIZE_MODE_FILL
         }
     }
 
-    private fun loadPlaylist(autoPlayFirst: Boolean) {
-        tvStatus.text = "M3U यादी लोड होत आहे…"
-        tvStatus.visibility = View.VISIBLE
+    private fun updateZoomLabel() {
+        btnZoom.text = when (Prefs.getVideoResizeMode(this)) {
+            Prefs.MODE_FIT -> "↔ Fit"
+            Prefs.MODE_ZOOM -> "↔ Zoom"
+            else -> "↔ Full"
+        }
+    }
+
+    private fun updateFavButtonLabel() {
+        val ch = currentChannel
+        val isFav = ch != null && Prefs.getFavoriteUrls(this).contains(ch.url)
+        btnFavOsd.text = if (isFav) "★ Saved" else "☆ Fav"
+    }
+
+    private fun loadPlaylist(showGuideWhenReady: Boolean) {
+        spinner.visibility = View.VISIBLE
         pool.execute {
             val content = try {
                 val localUri = Prefs.getM3uLocalUri(this)
-                if (localUri.isNotBlank()) {
-                    contentResolver.openInputStream(Uri.parse(localUri))?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                if (localUri.isNotEmpty()) {
+                    contentResolver.openInputStream(Uri.parse(localUri))?.bufferedReader()?.readText().orEmpty()
                 } else {
                     WeatherNewsHelper.httpGet(Prefs.getM3uUrl(this), 15_000)
                 }
             } catch (_: Exception) {
                 ""
             }
+
             val parsed = if (content.isNotBlank()) M3uParser.parse(content) else emptyList()
-            val savedOrder = Prefs.getChannelOrder(this)
-            val sorted = parsed.sortedWith(compareBy<ChannelItem> {
-                val idx = savedOrder.indexOf(it.url)
-                if (idx >= 0) idx else Int.MAX_VALUE
-            })
             runOnUiThread {
-                allChannels = sorted.toMutableList()
-                tvStatus.visibility = View.GONE
-                if (allChannels.isEmpty()) {
-                    tvStatus.text = "चॅनेल सापडले नाहीत — Settings मधून M3U तपासा"
-                    tvStatus.visibility = View.VISIBLE
+                spinner.visibility = View.GONE
+                allChannels = applyCustomOrder(parsed)
+
+                // Default to News if launched from Live News card, otherwise ★ Fav (fallback to Marathi if empty)
+                activeTab = when {
+                    forcedInitialTab != null -> forcedInitialTab!!
+                    Prefs.getFavoriteUrls(this).isNotEmpty() -> "Fav"
+                    else -> "Marathi"
                 }
-                renderSidebar()
-                applyTab(activeTab, autoPlay = autoPlayFirst)
-                if (currentChannel == null) showGuide()
+
+                renderCategories()
+                renderChannels()
+                if (showGuideWhenReady) openGuide()
+
+                if (allChannels.isEmpty()) {
+                    Toast.makeText(this, "चॅनेल लिस्ट लोड झाली नाही", Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
 
-    private fun renderSidebar() {
-        sidebarCol.removeAllViews()
-        tabs.forEach { tab ->
-            val label = if (tab == "Fav") "★ Fav" else tab
-            val isSelected = tab == activeTab
+    private fun getChannelOrder(): List<String> =
+        localPrefs.getString("channel_custom_order", "")
+            ?.split("||")
+            ?.filter { it.isNotBlank() }
+            ?: emptyList()
+
+    private fun setChannelOrder(urls: List<String>) {
+        localPrefs.edit().putString("channel_custom_order", urls.joinToString("||")).apply()
+    }
+
+    private fun applyCustomOrder(list: List<ChannelItem>): List<ChannelItem> {
+        val order = getChannelOrder()
+        if (order.isEmpty()) return list
+        val pos = order.withIndex().associate { it.value to it.index }
+        return list.sortedWith(compareBy<ChannelItem>({ pos[it.url] ?: Int.MAX_VALUE }))
+    }
+
+    private fun filterByTab(tab: String): List<ChannelItem> {
+        val favs = Prefs.getFavoriteUrls(this)
+        return when (tab) {
+            "Fav" -> allChannels.filter { favs.contains(it.url) }
+            "All" -> allChannels
+            else -> allChannels.filter {
+                it.tags.any { t -> t.equals(tab, ignoreCase = true) } ||
+                    it.group.contains(tab, ignoreCase = true) ||
+                    it.name.contains(tab, ignoreCase = true)
+            }
+        }
+    }
+
+    private fun renderCategories() {
+        catContainer.removeAllViews()
+        tabs.forEach { (key, label) ->
+            val selected = key == activeTab
             val btn = TextView(this).apply {
                 text = label
                 setTextColor(Color.WHITE)
-                textSize = 11f
-                typeface = if (isSelected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                gravity = Gravity.CENTER_VERTICAL
+                textSize = 13f
+                typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                background = makeCategorySelector(selected)
+                setPadding(dp(12), dp(9), dp(12), dp(9))
                 isFocusable = true
                 isClickable = true
-                setPadding(dp(10), dp(8), dp(8), dp(8))
-                background = makeSidebarDrawable(isSelected)
+                setOnClickListener {
+                    activeTab = key
+                    renderCategories()
+                    renderChannels()
+                }
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(4) }
-                setOnClickListener {
-                    activeTab = tab
-                    renderSidebar()
-                    applyTab(tab, autoPlay = true)
-                }
+                ).apply { bottomMargin = dp(6) }
             }
-            sidebarCol.addView(btn)
+            catContainer.addView(btn)
         }
 
-        // Divider
-        sidebarCol.addView(View(this).apply {
-            setBackgroundColor(Color.parseColor("#334155"))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
-                .apply { topMargin = dp(6); bottomMargin = dp(6) }
+        val divider = View(this).apply { setBackgroundColor(Color.parseColor("#334155")) }
+        catContainer.addView(divider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
+            topMargin = dp(4)
+            bottomMargin = dp(8)
         })
 
-        // Reload & Home inside sidebar sub-box!
-        sidebarCol.addView(makeSidebarAction("↻ Reload") { loadPlaylist(autoPlayFirst = false) })
-        sidebarCol.addView(makeSidebarAction("← Home") { finish() })
-    }
-
-    private fun makeSidebarAction(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
-        text = label
-        setTextColor(Color.parseColor("#CBD5E1"))
-        textSize = 11f
-        typeface = Typeface.DEFAULT_BOLD
-        isFocusable = true
-        isClickable = true
-        setPadding(dp(10), dp(8), dp(8), dp(8))
-        background = makeSidebarDrawable(false)
-        layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(4) }
-        setOnClickListener { onClick() }
-    }
-
-    private fun applyTab(tab: String, autoPlay: Boolean) {
-        val favs = Prefs.getFavoriteUrls(this)
-        visibleChannels = when (tab) {
-            "Fav" -> allChannels.filter { it.url in favs }
-            "All" -> allChannels
-            else -> allChannels.filter { tab in it.tags }
-        }
-        renderChannels()
-        if (autoPlay && visibleChannels.isNotEmpty()) {
-            playChannel(visibleChannels.first(), hideMenu = false)
-        }
+        catContainer.addView(makeSideAction("↻ Reload") { loadPlaylist(showGuideWhenReady = true) })
+        catContainer.addView(makeSideAction("← Home") { finish() })
     }
 
     private fun renderChannels() {
-        channelCol.removeAllViews()
+        chContainer.removeAllViews()
         val favs = Prefs.getFavoriteUrls(this)
+        currentList = filterByTab(activeTab)
+        tvGuideHeader.text = "$activeTab: ${currentList.size} चॅनेल्स  •  OK: प्ले  •  OK लाँग: Move/Fav"
 
-        if (visibleChannels.isEmpty()) {
-            channelCol.addView(TextView(this).apply {
-                text = "या विभागात चॅनेल्स नाहीत"
+        if (currentList.isEmpty()) {
+            chContainer.addView(TextView(this).apply {
+                text = if (activeTab == "Fav") "अजून Favorites जोडलेले नाहीत.\nकोणत्याही चॅनेलवर OK लाँग-प्रेस करून ★ Fav जोडा." else "या कॅटेगरीत चॅनेल्स नाहीत."
                 setTextColor(Color.parseColor("#94A3B8"))
-                textSize = 12f
-                setPadding(dp(8), dp(16), dp(8), dp(16))
+                textSize = 13f
+                setPadding(dp(12), dp(24), dp(12), dp(24))
             })
             return
         }
 
-        visibleChannels.forEachIndexed { idx, ch ->
-            val isFav = ch.url in favs
+        var viewToFocus: View? = null
+
+        currentList.forEachIndexed { idx, ch ->
+            val isFav = favs.contains(ch.url)
             val isPlaying = currentChannel?.url == ch.url
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
+                background = makeChannelSelector(isPlaying)
+                setPadding(dp(10), dp(9), dp(10), dp(9))
                 isFocusable = true
                 isClickable = true
-                isLongClickable = true
-                setPadding(dp(8), dp(7), dp(6), dp(7))
-                background = makeChannelRowDrawable(isPlaying)
+                setOnClickListener {
+                    currentIndex = idx
+                    playChannel(ch, showOsdAfter = true)
+                    closeGuide()
+                }
+                setOnLongClickListener {
+                    showChannelActionDialog(ch)
+                    true
+                }
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(4) }
-                setOnClickListener { playChannel(ch, hideMenu = true) }
-                setOnLongClickListener {
-                    showChannelMoveDialog(ch)
-                    true
-                }
+                ).apply { bottomMargin = dp(6) }
             }
 
             val num = TextView(this).apply {
-                text = String.format(Locale.ENGLISH, "%02d", idx + 1)
-                setTextColor(Color.parseColor("#7DD3FC"))
-                textSize = 11f
+                text = "%02d".format(idx + 1)
+                setTextColor(Color.parseColor("#93C5FD"))
+                textSize = 12f
                 typeface = Typeface.DEFAULT_BOLD
-                setPadding(0, 0, dp(8), 0)
+                setPadding(0, 0, dp(10), 0)
             }
-            val info = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-            }
+            row.addView(num)
+
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             val nameTv = TextView(this).apply {
                 text = if (isPlaying) "▶ ${ch.name}" else ch.name
                 setTextColor(Color.WHITE)
-                textSize = 12f
+                textSize = 14f
                 typeface = Typeface.DEFAULT_BOLD
-                isSingleLine = true
+                maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             }
             val grpTv = TextView(this).apply {
-                text = ch.group
+                text = ch.group.ifBlank { activeTab }
                 setTextColor(Color.parseColor("#94A3B8"))
-                textSize = 9.5f
-                isSingleLine = true
+                textSize = 11f
+                maxLines = 1
             }
-            info.addView(nameTv)
-            info.addView(grpTv)
+            col.addView(nameTv)
+            col.addView(grpTv)
+            row.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
             val star = TextView(this).apply {
                 text = if (isFav) "★" else "☆"
-                setTextColor(if (isFav) Color.parseColor("#FACC15") else Color.parseColor("#94A3B8"))
-                textSize = 14f
-                gravity = Gravity.CENTER
-                isFocusable = true
-                isClickable = true
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#1E293B"))
-                    setStroke(dp(1), if (isFav) Color.parseColor("#FACC15") else Color.parseColor("#475569"))
-                    cornerRadius = dp(6).toFloat()
-                }
-                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginStart = dp(6) }
-                setOnClickListener {
-                    Prefs.toggleFavorite(this@IptvActivity, ch.url)
-                    updateOsdFavLabel()
-                    if (activeTab == "Fav") applyTab("Fav", autoPlay = false) else renderChannels()
-                }
+                setTextColor(if (isFav) Color.parseColor("#FACC15") else Color.parseColor("#64748B"))
+                textSize = 16f
+                setPadding(dp(8), 0, dp(2), 0)
             }
-
-            row.addView(num)
-            row.addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             row.addView(star)
-            channelCol.addView(row)
+
+            chContainer.addView(row)
+            if (focusChannelUrl == ch.url || (focusChannelUrl == null && isPlaying)) {
+                viewToFocus = row
+            }
+        }
+
+        if (viewToFocus != null) {
+            val v = viewToFocus
+            chContainer.post { v?.requestFocus() }
         }
     }
 
-    private fun showChannelMoveDialog(ch: ChannelItem) {
-        val opts = arrayOf("↑ वर हलवा (Move Up)", "↓ खाली हलवा (Move Down)", "★ Favorite जोडा / काढा")
+    private fun showChannelActionDialog(ch: ChannelItem) {
+        val isFav = Prefs.getFavoriteUrls(this).contains(ch.url)
+        val items = arrayOf(
+            "↑ Move Up (वर घ्या)",
+            "↓ Move Down (खाली घ्या)",
+            if (isFav) "☆ Favorites मधून काढा" else "★ Favorites मध्ये जोडा"
+        )
         AlertDialog.Builder(this)
             .setTitle(ch.name)
-            .setItems(opts) { _, which ->
+            .setItems(items) { _, which ->
                 when (which) {
                     0 -> moveChannelInList(ch, -1)
                     1 -> moveChannelInList(ch, +1)
                     2 -> {
                         Prefs.toggleFavorite(this, ch.url)
-                        updateOsdFavLabel()
-                        if (activeTab == "Fav") applyTab("Fav", autoPlay = false) else renderChannels()
+                        focusChannelUrl = ch.url
+                        updateFavButtonLabel()
+                        renderChannels()
                     }
                 }
             }
+            .setNegativeButton("Close", null)
             .show()
     }
 
-    private fun moveChannelInList(ch: ChannelItem, delta: Int) {
-        val idxInVisible = visibleChannels.indexOfFirst { it.url == ch.url }
-        val targetVisIdx = idxInVisible + delta
-        if (idxInVisible < 0 || targetVisIdx !in visibleChannels.indices) return
-        val neighbor = visibleChannels[targetVisIdx]
+    private fun moveChannelInList(ch: ChannelItem, direction: Int) {
+        val idxInView = currentList.indexOfFirst { it.url == ch.url }
+        val targetInView = idxInView + direction
+        if (idxInView < 0 || targetInView < 0 || targetInView >= currentList.size) return
 
-        val i1 = allChannels.indexOfFirst { it.url == ch.url }
-        val i2 = allChannels.indexOfFirst { it.url == neighbor.url }
-        if (i1 >= 0 && i2 >= 0) {
-            val tmp = allChannels[i1]
-            allChannels[i1] = allChannels[i2]
-            allChannels[i2] = tmp
-            Prefs.setChannelOrder(this, allChannels.map { it.url })
-            Toast.makeText(this, "चॅनेल क्रम सेव्ह झाला!", Toast.LENGTH_SHORT).show()
-            applyTab(activeTab, autoPlay = false)
-        }
-    }
+        val neighbor = currentList[targetInView]
+        val mutableAll = allChannels.toMutableList()
+        val a = mutableAll.indexOfFirst { it.url == ch.url }
+        val b = mutableAll.indexOfFirst { it.url == neighbor.url }
+        if (a < 0 || b < 0) return
 
-    private fun playChannel(ch: ChannelItem, hideMenu: Boolean) {
-        currentChannel = ch
-        val idx = visibleChannels.indexOfFirst { it.url == ch.url }.let { if (it >= 0) it + 1 else 1 }
-        tvOsdNum.text = String.format(Locale.ENGLISH, "%02d", idx)
-        tvOsdTitle.text = ch.name
-        tvOsdSub.text = "Live • ${ch.group}"
-        updateOsdFavLabel()
-
-        player?.let { p ->
-            p.setMediaItem(MediaItem.fromUri(ch.url))
-            p.prepare()
-            p.playWhenReady = true
-        }
+        val tmp = mutableAll[a]
+        mutableAll[a] = mutableAll[b]
+        mutableAll[b] = tmp
+        allChannels = mutableAll
+        setChannelOrder(allChannels.map { it.url })
+        focusChannelUrl = ch.url
         renderChannels()
-        if (hideMenu) hideGuide()
-        showOsd(autoHide = true)
     }
 
-    private fun reloadCurrentChannel() {
-        val ch = currentChannel ?: return
-        playChannel(ch, hideMenu = false)
-        Toast.makeText(this, "चॅनेल रिफ्रेश होत आहे…", Toast.LENGTH_SHORT).show()
+    private fun playChannel(ch: ChannelItem, showOsdAfter: Boolean) {
+        currentChannel = ch
+        val idx = currentList.indexOfFirst { it.url == ch.url }
+        if (idx >= 0) currentIndex = idx
+        tvOsdNum.text = "%02d".format((if (currentIndex >= 0) currentIndex else 0) + 1)
+        tvOsdTitle.text = ch.name
+        tvOsdSub.text = "Live • ${ch.group.ifBlank { activeTab }} • Loading..."
+        updateFavButtonLabel()
+
+        player?.apply {
+            setMediaItem(MediaItem.fromUri(ch.url))
+            prepare()
+            playWhenReady = true
+        }
+        if (showOsdAfter) {
+            showOsd(focusFirstButton = true)
+        }
     }
 
-    // === DUAL AUDIO (Hindi / English) & VIDEO QUALITY SELECTOR ===
+    private fun showOsd(focusFirstButton: Boolean) {
+        osdBar.visibility = View.VISIBLE
+        if (focusFirstButton) {
+            osdBar.post {
+                btnAv.requestFocus()
+            }
+        }
+        resetOsdTimer()
+    }
+
+    private fun resetOsdTimer() {
+        handler.removeCallbacks(hideOsdRunnable)
+        handler.postDelayed(hideOsdRunnable, 5_500L)
+    }
+
+    private fun openGuide() {
+        handler.removeCallbacks(hideOsdRunnable)
+        osdBar.visibility = View.GONE
+        guideOverlay.visibility = View.VISIBLE
+        renderCategories()
+        renderChannels()
+        chContainer.post {
+            if (chContainer.childCount > 0) {
+                chContainer.getChildAt(0).requestFocus()
+            } else if (catContainer.childCount > 0) {
+                catContainer.getChildAt(0).requestFocus()
+            }
+        }
+    }
+
+    private fun closeGuide() {
+        guideOverlay.visibility = View.GONE
+        if (osdBar.visibility == View.VISIBLE) {
+            osdBar.post { btnAv.requestFocus() }
+            resetOsdTimer()
+        } else {
+            playerView.requestFocus()
+        }
+    }
+
+    private fun stepChannel(delta: Int) {
+        if (currentList.isEmpty()) return
+        val base = if (currentIndex >= 0) currentIndex else 0
+        val nextIdx = (base + delta + currentList.size) % currentList.size
+        currentIndex = nextIdx
+        playChannel(currentList[nextIdx], showOsdAfter = true)
+    }
+
     private fun showAudioVideoDialog() {
-        val p = player ?: return
-        val tracks = p.currentTracks
-        val choices = mutableListOf<Pair<String, () -> Unit>>()
+        val exo = player ?: return
+        val ts = trackSelector ?: return
+        val groups = exo.currentTracks.groups
 
-        // Audio tracks (Dual Audio support!)
-        for (group in tracks.groups) {
-            if (group.type == C.TRACK_TYPE_AUDIO) {
-                for (i in 0 until group.length) {
-                    val fmt = group.getTrackFormat(i)
-                    val lang = fmt.language?.let {
-                        try { Locale(it).displayLanguage } catch (_: Exception) { it }
-                    }?.takeIf { it.isNotBlank() } ?: "Audio Track ${i + 1}"
-                    val labelSuffix = if (fmt.label.isNullOrBlank()) "" else " (${fmt.label})"
-                    val selMark = if (group.isTrackSelected(i)) "✓ " else ""
-                    choices.add("${selMark}Audio: $lang$labelSuffix" to {
-                        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, i))
-                            .build()
-                        Toast.makeText(this, "Audio: $lang", Toast.LENGTH_SHORT).show()
-                    })
+        val options = mutableListOf<Pair<String, () -> Unit>>()
+        options.add("Audio: Auto (Default)" to {
+            ts.parameters = ts.buildUponParameters().clearOverridesOfType(C.TRACK_TYPE_AUDIO).build()
+        })
+        options.add("Video: Auto Quality" to {
+            ts.parameters = ts.buildUponParameters().clearOverridesOfType(C.TRACK_TYPE_VIDEO).build()
+        })
+
+        for (g in groups) {
+            when (g.type) {
+                C.TRACK_TYPE_AUDIO -> {
+                    for (i in 0 until g.length) {
+                        val fmt = g.getTrackFormat(i)
+                        val lang = fmt.language?.uppercase() ?: "Track ${i + 1}"
+                        val label = fmt.label?.takeIf { it.isNotBlank() } ?: lang
+                        val isSel = g.isTrackSelected(i)
+                        val mark = if (isSel) " ✓" else ""
+                        options.add("♪ Audio: $label$mark" to {
+                            ts.parameters = ts.buildUponParameters()
+                                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                                .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, listOf(i)))
+                                .build()
+                            Toast.makeText(this, "Audio: $label", Toast.LENGTH_SHORT).show()
+                        })
+                    }
+                }
+                C.TRACK_TYPE_VIDEO -> {
+                    for (i in 0 until g.length) {
+                        val fmt = g.getTrackFormat(i)
+                        if (fmt.height <= 0) continue
+                        val label = "${fmt.height}p"
+                        val isSel = g.isTrackSelected(i)
+                        val mark = if (isSel) " ✓" else ""
+                        options.add("▣ Video: $label$mark" to {
+                            ts.parameters = ts.buildUponParameters()
+                                .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                                .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, listOf(i)))
+                                .build()
+                            Toast.makeText(this, "Video: $label", Toast.LENGTH_SHORT).show()
+                        })
+                    }
                 }
             }
         }
 
-        // Video Quality options
-        val videoHeights = listOf("Auto (सर्वोत्तम)" to Int.MAX_VALUE, "1080p HD" to 1080, "720p HD" to 720, "480p SD" to 480)
-        videoHeights.forEach { (label, maxH) ->
-            choices.add("Video: $label" to {
-                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                    .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
-                    .setMaxVideoSize(Int.MAX_VALUE, maxH)
-                    .build()
-                Toast.makeText(this, "Video: $label", Toast.LENGTH_SHORT).show()
-            })
-        }
-
-        if (choices.isEmpty()) {
-            Toast.makeText(this, "या चॅनेलवर वेगळे Audio/Video ट्रॅक्स उपलब्ध नाहीत", Toast.LENGTH_SHORT).show()
-            return
-        }
-
+        val labels = options.map { it.first }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("Audio / Video निवड")
-            .setItems(choices.map { it.first }.toTypedArray()) { _, idx ->
-                choices[idx].second.invoke()
+            .setTitle("Audio / Video Track")
+            .setItems(labels) { _, which ->
+                options[which].second.invoke()
+                resetOsdTimer()
             }
-            .setNegativeButton("बंद करा", null)
+            .setNegativeButton("Close") { _, _ -> resetOsdTimer() }
             .show()
     }
 
-    private fun cycleZoomMode() {
-        val next = (Prefs.getVideoResizeMode(this) + 1) % 3
-        Prefs.setVideoResizeMode(this, next)
-        applyResizeMode(next)
-    }
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            if (guideOverlay.visibility == View.VISIBLE) {
+                if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                    if (currentChannel != null) closeGuide() else finish()
+                    return true
+                }
+                return super.dispatchKeyEvent(event)
+            }
 
-    private fun applyResizeMode(mode: Int) {
-        val (rm, label) = when (mode) {
-            Prefs.MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT to "↔ Fit"
-            Prefs.MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "↔ Zoom"
-            else -> AspectRatioFrameLayout.RESIZE_MODE_FILL to "↔ Full"
-        }
-        playerView.resizeMode = rm
-        btnOsdZoom.text = label
-    }
-
-    private fun updateOsdFavLabel() {
-        val isFav = currentChannel?.url?.let { it in Prefs.getFavoriteUrls(this) } == true
-        btnOsdFav.text = if (isFav) "★ Fav" else "☆ Fav"
-    }
-
-    private fun showGuide() {
-        guideOverlay.visibility = View.VISIBLE
-        osdBar.visibility = View.GONE
-        handler.removeCallbacks(osdAutoHide)
-    }
-
-    private fun hideGuide() {
-        guideOverlay.visibility = View.GONE
-        showOsd(autoHide = true)
-    }
-
-    private fun showOsd(autoHide: Boolean) {
-        osdBar.visibility = View.VISIBLE
-        if (autoHide) scheduleOsdHide()
-    }
-
-    private fun scheduleOsdHide() {
-        handler.removeCallbacks(osdAutoHide)
-        handler.postDelayed(osdAutoHide, 5_500L)
-    }
-
-    private fun switchChannelRelative(delta: Int) {
-        if (visibleChannels.isEmpty()) return
-        val curIdx = visibleChannels.indexOfFirst { it.url == currentChannel?.url }.coerceAtLeast(0)
-        val nextIdx = (curIdx + delta + visibleChannels.size) % visibleChannels.size
-        playChannel(visibleChannels[nextIdx], hideMenu = true)
-    }
-
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (guideOverlay.visibility != View.VISIBLE) {
-            when (keyCode) {
+            // Video playing mode
+            val osdVisible = osdBar.visibility == View.VISIBLE
+            when (event.keyCode) {
                 KeyEvent.KEYCODE_CHANNEL_UP -> {
-                    switchChannelRelative(-1); return true
+                    stepChannel(-1)
+                    return true
                 }
                 KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                    switchChannelRelative(+1); return true
-                }
-                KeyEvent.KEYCODE_DPAD_UP -> {
-                    if (osdBar.visibility != View.VISIBLE) {
-                        switchChannelRelative(-1); return true
-                    }
-                }
-                KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (osdBar.visibility != View.VISIBLE) {
-                        switchChannelRelative(+1); return true
-                    }
-                }
-                KeyEvent.KEYCODE_DPAD_CENTER,
-                KeyEvent.KEYCODE_ENTER,
-                KeyEvent.KEYCODE_INFO -> {
-                    showOsd(autoHide = true); return true
+                    stepChannel(+1)
+                    return true
                 }
                 KeyEvent.KEYCODE_MENU -> {
-                    showGuide(); return true
+                    if (osdVisible) openGuide() else showOsd(focusFirstButton = true)
+                    return true
+                }
+                KeyEvent.KEYCODE_BACK -> {
+                    if (osdVisible) {
+                        handler.removeCallbacks(hideOsdRunnable)
+                        osdBar.visibility = View.GONE
+                        playerView.requestFocus()
+                    } else {
+                        openGuide()
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                    if (!osdVisible) {
+                        showOsd(focusFirstButton = true)
+                        return true
+                    }
+                    resetOsdTimer()
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (!osdVisible) {
+                        showOsd(focusFirstButton = true)
+                        return true
+                    }
+                    resetOsdTimer()
+                    // Let focused OSD button navigate cleanly left/right
+                    return super.dispatchKeyEvent(event)
+                }
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    stepChannel(-1)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (!osdVisible) {
+                        showOsd(focusFirstButton = true)
+                    } else {
+                        stepChannel(+1)
+                    }
+                    return true
                 }
             }
         }
-        return super.onKeyDown(keyCode, event)
+        return super.dispatchKeyEvent(event)
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        if (guideOverlay.visibility == View.VISIBLE) {
-            hideGuide()
-        } else if (osdBar.visibility == View.VISIBLE) {
-            osdBar.visibility = View.GONE
-            handler.removeCallbacks(osdAutoHide)
-        } else {
-            super.onBackPressed()
+    private fun makeOsdButton(label: String, onClick: () -> Unit): TextView {
+        val focused = GradientDrawable().apply {
+            cornerRadius = dp(18).toFloat()
+            setColor(Color.parseColor("#2563EB"))
+            setStroke(dp(2), Color.parseColor("#BFDBFE"))
+        }
+        val normal = GradientDrawable().apply {
+            cornerRadius = dp(18).toFloat()
+            setColor(Color.parseColor("#CC1E293B"))
+            setStroke(dp(1), Color.parseColor("#475569"))
+        }
+        val sel = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), focused)
+            addState(intArrayOf(android.R.attr.state_selected), focused)
+            addState(intArrayOf(), normal)
+        }
+        return TextView(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            background = sel
+            setPadding(dp(13), dp(8), dp(13), dp(8))
+            isFocusable = true
+            isClickable = true
+            setOnFocusChangeListener { v, hasFocus ->
+                v.animate().scaleX(if (hasFocus) 1.08f else 1f).scaleY(if (hasFocus) 1.08f else 1f).setDuration(100).start()
+                if (hasFocus) resetOsdTimer()
+            }
+            setOnClickListener { onClick() }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+    }
+
+    private fun makeCategorySelector(selected: Boolean): StateListDrawable {
+        val focused = GradientDrawable().apply {
+            cornerRadius = dp(10).toFloat()
+            setColor(Color.parseColor("#2563EB"))
+            setStroke(dp(2), Color.parseColor("#BFDBFE"))
+        }
+        val normal = GradientDrawable().apply {
+            cornerRadius = dp(10).toFloat()
+            setColor(Color.parseColor(if (selected) "#1D4ED8" else "#1E293B"))
+            setStroke(dp(1), Color.parseColor(if (selected) "#60A5FA" else "#334155"))
+        }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), focused)
+            addState(intArrayOf(android.R.attr.state_selected), focused)
+            addState(intArrayOf(), normal)
         }
     }
 
-    private fun makeOsdPill(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
-        text = label
-        setTextColor(Color.WHITE)
-        textSize = 11f
-        typeface = Typeface.DEFAULT_BOLD
-        isFocusable = true
-        isClickable = true
-        setPadding(dp(10), dp(6), dp(10), dp(6))
-        background = StateListDrawable().apply {
-            addState(
-                intArrayOf(android.R.attr.state_focused),
-                GradientDrawable().apply {
-                    setColor(Color.parseColor("#2563EB"))
-                    setStroke(dp(1), Color.parseColor("#93C5FD"))
-                    cornerRadius = dp(8).toFloat()
-                }
-            )
-            addState(
-                intArrayOf(),
-                GradientDrawable().apply {
-                    setColor(Color.parseColor("#1E293B"))
-                    setStroke(dp(1), Color.parseColor("#475569"))
-                    cornerRadius = dp(8).toFloat()
-                }
-            )
+    private fun makeChannelSelector(isPlaying: Boolean): StateListDrawable {
+        val focused = GradientDrawable().apply {
+            cornerRadius = dp(10).toFloat()
+            setColor(Color.parseColor("#2563EB"))
+            setStroke(dp(2), Color.parseColor("#BFDBFE"))
         }
-        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            .apply { marginStart = dp(6) }
-        setOnClickListener { onClick() }
+        val normal = GradientDrawable().apply {
+            cornerRadius = dp(10).toFloat()
+            setColor(Color.parseColor(if (isPlaying) "#172554" else "#1E293B"))
+            setStroke(dp(1), Color.parseColor(if (isPlaying) "#60A5FA" else "#334155"))
+        }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), focused)
+            addState(intArrayOf(android.R.attr.state_selected), focused)
+            addState(intArrayOf(), normal)
+        }
     }
 
-    private fun makeTinyBtn(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
+    private fun makeSideAction(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
         text = label
         setTextColor(Color.WHITE)
         textSize = 12f
-        gravity = Gravity.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+        background = makeCategorySelector(false)
+        setPadding(dp(12), dp(8), dp(12), dp(8))
         isFocusable = true
         isClickable = true
-        background = makeSidebarDrawable(false)
-        layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
         setOnClickListener { onClick() }
-    }
-
-    private fun makeSidebarDrawable(selected: Boolean): StateListDrawable = StateListDrawable().apply {
-        addState(
-            intArrayOf(android.R.attr.state_focused),
-            GradientDrawable().apply {
-                setColor(Color.parseColor("#2563EB"))
-                setStroke(dp(1), Color.parseColor("#93C5FD"))
-                cornerRadius = dp(8).toFloat()
-            }
-        )
-        addState(
-            intArrayOf(),
-            GradientDrawable().apply {
-                setColor(Color.parseColor(if (selected) "#0284C7" else "#1E293B"))
-                setStroke(dp(1), Color.parseColor(if (selected) "#38BDF8" else "#334155"))
-                cornerRadius = dp(8).toFloat()
-            }
-        )
-    }
-
-    private fun makeChannelRowDrawable(playing: Boolean): StateListDrawable = StateListDrawable().apply {
-        addState(
-            intArrayOf(android.R.attr.state_focused),
-            GradientDrawable().apply {
-                setColor(Color.parseColor("#2563EB"))
-                setStroke(dp(2), Color.parseColor("#93C5FD"))
-                cornerRadius = dp(8).toFloat()
-            }
-        )
-        addState(
-            intArrayOf(),
-            GradientDrawable().apply {
-                setColor(Color.parseColor(if (playing) "#1E3A8A" else "#15233D"))
-                setStroke(dp(1), Color.parseColor(if (playing) "#38BDF8" else "#293B54"))
-                cornerRadius = dp(8).toFloat()
-            }
-        )
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(6) }
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
