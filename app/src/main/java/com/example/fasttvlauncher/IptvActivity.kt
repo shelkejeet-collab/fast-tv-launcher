@@ -126,8 +126,8 @@ class IptvActivity : AppCompatActivity() {
             useController = false
             isFocusable = true
             isFocusableInTouchMode = true
-            applyResizeMode()
-        }
+          }
+        applyResizeMode()
         root.addView(playerView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
         // Buffering spinner
