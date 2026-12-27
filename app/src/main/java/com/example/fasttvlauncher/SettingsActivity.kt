@@ -127,7 +127,30 @@ class SettingsActivity : AppCompatActivity() {
         }
         startRow.addView(btnBannerLang)
         box.addView(startRow)
-
+box.addView(sectionTitle("Top Bar Display (Time / Date / Weather)"))
+        val dispRow = row()
+        lateinit var btnShowClock: TextView
+        lateinit var btnShowDate: TextView
+        lateinit var btnShowWeather: TextView
+        btnShowClock = makePill(if (Prefs.getShowClock(this)) "Time: ON" else "Time: OFF") {
+            val next = !Prefs.getShowClock(this)
+            Prefs.setShowClock(this, next)
+            btnShowClock.text = if (next) "Time: ON" else "Time: OFF"
+        }
+        btnShowDate = makePill(if (Prefs.getShowDate(this)) "Date: ON" else "Date: OFF") {
+            val next = !Prefs.getShowDate(this)
+            Prefs.setShowDate(this, next)
+            btnShowDate.text = if (next) "Date: ON" else "Date: OFF"
+        }
+        btnShowWeather = makePill(if (Prefs.getShowWeather(this)) "Weather: ON" else "Weather: OFF") {
+            val next = !Prefs.getShowWeather(this)
+            Prefs.setShowWeather(this, next)
+            btnShowWeather.text = if (next) "Weather: ON" else "Weather: OFF"
+        }
+        dispRow.addView(btnShowClock)
+        dispRow.addView(btnShowDate)
+        dispRow.addView(btnShowWeather)
+        box.addView(dispRow)
         // === OVERLAY CONTROLS ===
         box.addView(sectionTitle("Corner Clock & Weather Overlay (External Apps & Live TV)"))
         val ovRow = row()
