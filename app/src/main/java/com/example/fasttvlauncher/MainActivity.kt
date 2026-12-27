@@ -821,7 +821,10 @@ class MainActivity : AppCompatActivity() {
                     typeface = Typeface.DEFAULT_BOLD
                 }
                 val s = TextView(this).apply {
-                    text = item.snippet
+                   val cleanTitle = item.title.take(20).trim()
+                        val showSnip = item.snippet.isNotBlank() && !item.snippet.contains(cleanTitle, ignoreCase = true)
+                        text = if (showSnip) item.snippet else ""
+                        visibility = if (showSnip) View.VISIBLE else View.GONE
                     setTextColor(Color.parseColor("#CBD5E1"))
                     textSize = 12f
                     setPadding(0, dp(4), 0, dp(4))
