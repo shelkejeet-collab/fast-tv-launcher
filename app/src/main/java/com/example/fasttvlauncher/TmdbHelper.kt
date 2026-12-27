@@ -136,7 +136,7 @@ object TmdbHelper {
                         for (i in 0 until tvResults.length()) {
                             if (added >= 5) break
                             val obj = tvResults.getJSONObject(i)
-                            val title = obj.optString("name").ifEmpty { continue }
+                            val title = obj.optString("name"); if (title.isEmpty()) continue
                             val backdrop = obj.optString("backdrop_path", "")
                             if (backdrop.isEmpty() || !isFamilySafe(obj)) continue
                             if (!seenTitles.add(title.lowercase())) continue
@@ -178,7 +178,7 @@ object TmdbHelper {
                         for (i in 0 until results.length()) {
                             if (added >= 4) break
                             val obj = results.getJSONObject(i)
-                            val title = obj.optString("title").ifEmpty { continue }
+                            val title = obj.optString("title"); if (title.isEmpty()) continue
                             val backdrop = obj.optString("backdrop_path", "")
                             if (backdrop.isEmpty() || !isFamilySafe(obj)) continue
                             if (!seenTitles.add(title.lowercase())) continue
@@ -219,7 +219,7 @@ object TmdbHelper {
                         for (i in 0 until results.length()) {
                             if (added >= 3) break
                             val obj = results.getJSONObject(i)
-                            val title = obj.optString("title").ifEmpty { continue }
+                            val title = obj.optString("title"); if (title.isEmpty()) continue
                             val backdrop = obj.optString("backdrop_path", "")
                             if (backdrop.isEmpty() || !isFamilySafe(obj)) continue
                             if (!seenTitles.add(title.lowercase())) continue
