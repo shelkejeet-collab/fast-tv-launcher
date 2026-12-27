@@ -1,7 +1,6 @@
 package com.example.fasttvlauncher
 
 import android.content.Context
-import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -15,6 +14,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -50,7 +50,6 @@ class IptvActivity : AppCompatActivity() {
     private lateinit var btnReloadOsd: TextView
     private lateinit var btnZoom: TextView
     private lateinit var btnFavOsd: TextView
-    private lateinit var btnSettingsOsd: TextView
     private lateinit var btnListOsd: TextView
 
     private lateinit var guideOverlay: FrameLayout
@@ -68,6 +67,8 @@ class IptvActivity : AppCompatActivity() {
     private var activeTab = "Fav"
     private var forcedInitialTab: String? = null
     private var focusChannelUrl: String? = null
+    private var searchQuery: String = ""
+    private var movingChannelUrl: String? = null
 
     private val hideOsdRunnable = Runnable {
         if (guideOverlay.visibility != View.VISIBLE) {
@@ -121,12 +122,12 @@ class IptvActivity : AppCompatActivity() {
             setBackgroundColor(Color.BLACK)
         }
 
-        // Video surface
+        // Video surface (applyResizeMode MUST stay outside apply{} to avoid lateinit crash)
         playerView = PlayerView(this).apply {
             useController = false
             isFocusable = true
             isFocusableInTouchMode = true
-          }
+        }
         applyResizeMode()
         root.addView(playerView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
@@ -134,7 +135,7 @@ class IptvActivity : AppCompatActivity() {
         spinner = ProgressBar(this).apply { visibility = View.GONE }
         root.addView(spinner, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER))
 
-        // === POLISHED BOTTOM HORIZONTAL OSD BAR ===
+        // === POLISHED BOTTOM HORIZONTAL OSD BAR (5 Buttons — No Settings) ===
         osdBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -164,9 +165,7 @@ class IptvActivity : AppCompatActivity() {
             marginEnd = dp(12)
         })
 
-        val infoCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
+        val infoCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         tvOsdTitle = TextView(this).apply {
             text = "Live TV"
             setTextColor(Color.WHITE)
@@ -221,15 +220,11 @@ class IptvActivity : AppCompatActivity() {
                 if (activeTab == "Fav") renderChannels()
             }
         }
-        btnSettingsOsd = makeOsdButton("⚙ Set") {
-            handler.removeCallbacks(hideOsdRunnable)
-            startActivity(Intent(this, SettingsActivity::class.java))
-        }
         btnListOsd = makeOsdButton("≡ List") {
             openGuide()
         }
 
-        val osdButtons = listOf(btnAv, btnReloadOsd, btnZoom, btnFavOsd, btnSettingsOsd, btnListOsd)
+        val osdButtons = listOf(btnAv, btnReloadOsd, btnZoom, btnFavOsd, btnListOsd)
         osdButtons.forEachIndexed { idx, btn ->
             btn.id = View.generateViewId()
             btnRow.addView(btn)
@@ -239,7 +234,6 @@ class IptvActivity : AppCompatActivity() {
                 }
             }
         }
-        // Explicit left/right focus chaining so remote D-pad never gets lost
         for (i in osdButtons.indices) {
             osdButtons[i].nextFocusLeftId = osdButtons[if (i == 0) osdButtons.lastIndex else i - 1].id
             osdButtons[i].nextFocusRightId = osdButtons[if (i == osdButtons.lastIndex) 0 else i + 1].id
@@ -255,7 +249,7 @@ class IptvActivity : AppCompatActivity() {
         }
         root.addView(osdBar, osdLp)
 
-        // === COMPACT 2-COLUMN LIVE TV GUIDE (Matches Sketch) ===
+        // === COMPACT 2-COLUMN LIVE TV GUIDE (with Search + Sticky Move Mode) ===
         guideOverlay = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#88000000"))
             visibility = View.GONE
@@ -282,9 +276,7 @@ class IptvActivity : AppCompatActivity() {
             }
             setPadding(dp(8), dp(8), dp(8), dp(8))
         }
-        catContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
+        catContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         catScroll.addView(catContainer)
         guideCard.addView(catScroll, LinearLayout.LayoutParams(dp(152), LinearLayout.LayoutParams.MATCH_PARENT).apply {
             marginEnd = dp(10)
@@ -300,21 +292,33 @@ class IptvActivity : AppCompatActivity() {
             }
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
+
+        // Header row with Search button
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), 0, 0, dp(8))
+        }
         tvGuideHeader = TextView(this).apply {
             text = "Loading channels..."
             setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 13f
+            textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(4), 0, 0, dp(8))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         }
-        rightCol.addView(tvGuideHeader)
+        headerRow.addView(tvGuideHeader, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginEnd = dp(8)
+        })
+        headerRow.addView(makeSmallHeaderBtn("🔍 Search") { showSearchDialog() })
+        rightCol.addView(headerRow)
 
         val chScroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
         chContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         chScroll.addView(chContainer)
         rightCol.addView(chScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        guideCard.addView(rightCol, LinearLayout.LayoutParams(dp(380), LinearLayout.LayoutParams.MATCH_PARENT))
+        guideCard.addView(rightCol, LinearLayout.LayoutParams(dp(400), LinearLayout.LayoutParams.MATCH_PARENT))
 
         val guideLp = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -390,7 +394,6 @@ class IptvActivity : AppCompatActivity() {
                 spinner.visibility = View.GONE
                 allChannels = applyCustomOrder(parsed)
 
-                // Default to News if launched from Live News card, otherwise ★ Fav (fallback to Marathi if empty)
                 activeTab = when {
                     forcedInitialTab != null -> forcedInitialTab!!
                     Prefs.getFavoriteUrls(this).isNotEmpty() -> "Fav"
@@ -427,7 +430,7 @@ class IptvActivity : AppCompatActivity() {
 
     private fun filterByTab(tab: String): List<ChannelItem> {
         val favs = Prefs.getFavoriteUrls(this)
-        return when (tab) {
+        val base = when (tab) {
             "Fav" -> allChannels.filter { favs.contains(it.url) }
             "All" -> allChannels
             else -> allChannels.filter {
@@ -436,6 +439,35 @@ class IptvActivity : AppCompatActivity() {
                     it.name.contains(tab, ignoreCase = true)
             }
         }
+        return if (searchQuery.isBlank()) base else base.filter {
+            it.name.contains(searchQuery, ignoreCase = true) || it.group.contains(searchQuery, ignoreCase = true)
+        }
+    }
+
+    private fun showSearchDialog() {
+        val input = EditText(this).apply {
+            hint = "चॅनेलचे नाव लिहा (उदा. ABP, Zee, Sony)..."
+            setText(searchQuery)
+            setSingleLine(true)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("🔍 Search Channel")
+            .setView(input)
+            .setPositiveButton("Search") { _, _ ->
+                searchQuery = input.text?.toString()?.trim().orEmpty()
+                if (searchQuery.isNotBlank() && activeTab == "Fav") {
+                    activeTab = "All"
+                }
+                renderCategories()
+                renderChannels()
+            }
+            .setNeutralButton("Clear") { _, _ ->
+                searchQuery = ""
+                renderChannels()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun renderCategories() {
@@ -452,7 +484,9 @@ class IptvActivity : AppCompatActivity() {
                 isFocusable = true
                 isClickable = true
                 setOnClickListener {
+                    if (movingChannelUrl != null) finishChannelMove()
                     activeTab = key
+                    searchQuery = ""
                     renderCategories()
                     renderChannels()
                 }
@@ -478,11 +512,23 @@ class IptvActivity : AppCompatActivity() {
         chContainer.removeAllViews()
         val favs = Prefs.getFavoriteUrls(this)
         currentList = filterByTab(activeTab)
-        tvGuideHeader.text = "$activeTab: ${currentList.size} चॅनेल्स  •  OK: प्ले  •  OK लाँग: Move/Fav"
+
+        if (movingChannelUrl != null) {
+            tvGuideHeader.text = "✥ MOVE MODE: ↑ ↓ ने हलवा • OK ने सेव्ह"
+            tvGuideHeader.setTextColor(Color.parseColor("#60A5FA"))
+        } else {
+            val qTag = if (searchQuery.isNotBlank()) " • \"$searchQuery\"" else ""
+            tvGuideHeader.text = "$activeTab (${currentList.size})$qTag"
+            tvGuideHeader.setTextColor(Color.parseColor("#CBD5E1"))
+        }
 
         if (currentList.isEmpty()) {
             chContainer.addView(TextView(this).apply {
-                text = if (activeTab == "Fav") "अजून Favorites जोडलेले नाहीत.\nकोणत्याही चॅनेलवर OK लाँग-प्रेस करून ★ Fav जोडा." else "या कॅटेगरीत चॅनेल्स नाहीत."
+                text = when {
+                    searchQuery.isNotBlank() -> "\"$searchQuery\" सापडले नाही.\nSearch मधून Clear करा."
+                    activeTab == "Fav" -> "अजून Favorites जोडलेले नाहीत.\nचॅनेलवर OK लाँग-प्रेस करून ★ Fav जोडा."
+                    else -> "या कॅटेगरीत चॅनेल्स नाहीत."
+                }
                 setTextColor(Color.parseColor("#94A3B8"))
                 textSize = 13f
                 setPadding(dp(12), dp(24), dp(12), dp(24))
@@ -495,21 +541,49 @@ class IptvActivity : AppCompatActivity() {
         currentList.forEachIndexed { idx, ch ->
             val isFav = favs.contains(ch.url)
             val isPlaying = currentChannel?.url == ch.url
+            val isMovingThis = ch.url == movingChannelUrl
+
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = makeChannelSelector(isPlaying)
+                background = makeChannelSelector(isPlaying, isMovingThis)
                 setPadding(dp(10), dp(9), dp(10), dp(9))
                 isFocusable = true
                 isClickable = true
                 setOnClickListener {
-                    currentIndex = idx
-                    playChannel(ch, showOsdAfter = true)
-                    closeGuide()
+                    if (movingChannelUrl != null) {
+                        finishChannelMove()
+                    } else {
+                        currentIndex = idx
+                        playChannel(ch, showOsdAfter = true)
+                        closeGuide()
+                    }
                 }
                 setOnLongClickListener {
-                    showChannelActionDialog(ch)
+                    if (movingChannelUrl == null) {
+                        showChannelActionDialog(ch)
+                    }
                     true
+                }
+                setOnKeyListener { _, keyCode, event ->
+                    if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+                    if (movingChannelUrl != null && movingChannelUrl == ch.url) {
+                        when (keyCode) {
+                            KeyEvent.KEYCODE_DPAD_UP -> {
+                                moveChannelInList(ch, -1, keepLocked = true)
+                                return@setOnKeyListener true
+                            }
+                            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                moveChannelInList(ch, +1, keepLocked = true)
+                                return@setOnKeyListener true
+                            }
+                            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BACK -> {
+                                finishChannelMove()
+                                return@setOnKeyListener true
+                            }
+                        }
+                    }
+                    false
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -528,7 +602,11 @@ class IptvActivity : AppCompatActivity() {
 
             val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             val nameTv = TextView(this).apply {
-                text = if (isPlaying) "▶ ${ch.name}" else ch.name
+                text = when {
+                    isMovingThis -> "✥ ${ch.name}"
+                    isPlaying -> "▶ ${ch.name}"
+                    else -> ch.name
+                }
                 setTextColor(Color.WHITE)
                 textSize = 14f
                 typeface = Typeface.DEFAULT_BOLD
@@ -536,8 +614,8 @@ class IptvActivity : AppCompatActivity() {
                 ellipsize = TextUtils.TruncateAt.END
             }
             val grpTv = TextView(this).apply {
-                text = ch.group.ifBlank { activeTab }
-                setTextColor(Color.parseColor("#94A3B8"))
+                text = if (isMovingThis) "↑ ↓ दाबून हलवा • OK दाबून सोडा" else ch.group.ifBlank { activeTab }
+                setTextColor(Color.parseColor(if (isMovingThis) "#BFDBFE" else "#94A3B8"))
                 textSize = 11f
                 maxLines = 1
             }
@@ -554,7 +632,7 @@ class IptvActivity : AppCompatActivity() {
             row.addView(star)
 
             chContainer.addView(row)
-            if (focusChannelUrl == ch.url || (focusChannelUrl == null && isPlaying)) {
+            if (isMovingThis || focusChannelUrl == ch.url || (focusChannelUrl == null && isPlaying)) {
                 viewToFocus = row
             }
         }
@@ -568,17 +646,23 @@ class IptvActivity : AppCompatActivity() {
     private fun showChannelActionDialog(ch: ChannelItem) {
         val isFav = Prefs.getFavoriteUrls(this).contains(ch.url)
         val items = arrayOf(
-            "↑ Move Up (वर घ्या)",
-            "↓ Move Down (खाली घ्या)",
+            "✥ Move Channel (टार्गेट येईपर्यंत वर/खाली हलवा)",
             if (isFav) "☆ Favorites मधून काढा" else "★ Favorites मध्ये जोडा"
         )
         AlertDialog.Builder(this)
             .setTitle(ch.name)
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> moveChannelInList(ch, -1)
-                    1 -> moveChannelInList(ch, +1)
-                    2 -> {
+                    0 -> {
+                        if (searchQuery.isNotBlank()) {
+                            Toast.makeText(this, "Move करताना Search Clear करा", Toast.LENGTH_SHORT).show()
+                        } else {
+                            movingChannelUrl = ch.url
+                            focusChannelUrl = ch.url
+                            renderChannels()
+                        }
+                    }
+                    1 -> {
                         Prefs.toggleFavorite(this, ch.url)
                         focusChannelUrl = ch.url
                         updateFavButtonLabel()
@@ -590,7 +674,7 @@ class IptvActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun moveChannelInList(ch: ChannelItem, direction: Int) {
+    private fun moveChannelInList(ch: ChannelItem, direction: Int, keepLocked: Boolean) {
         val idxInView = currentList.indexOfFirst { it.url == ch.url }
         val targetInView = idxInView + direction
         if (idxInView < 0 || targetInView < 0 || targetInView >= currentList.size) return
@@ -605,8 +689,17 @@ class IptvActivity : AppCompatActivity() {
         mutableAll[a] = mutableAll[b]
         mutableAll[b] = tmp
         allChannels = mutableAll
-        setChannelOrder(allChannels.map { it.url })
         focusChannelUrl = ch.url
+        if (keepLocked) movingChannelUrl = ch.url
+        renderChannels()
+    }
+
+    private fun finishChannelMove() {
+        val url = movingChannelUrl
+        movingChannelUrl = null
+        setChannelOrder(allChannels.map { it.url })
+        focusChannelUrl = url
+        Toast.makeText(this, "चॅनेलची नवीन जागा सेव्ह झाली!", Toast.LENGTH_SHORT).show()
         renderChannels()
     }
 
@@ -624,18 +717,12 @@ class IptvActivity : AppCompatActivity() {
             prepare()
             playWhenReady = true
         }
-        if (showOsdAfter) {
-            showOsd(focusFirstButton = true)
-        }
+        if (showOsdAfter) showOsd(focusFirstButton = true)
     }
 
     private fun showOsd(focusFirstButton: Boolean) {
         osdBar.visibility = View.VISIBLE
-        if (focusFirstButton) {
-            osdBar.post {
-                btnAv.requestFocus()
-            }
-        }
+        if (focusFirstButton) osdBar.post { btnAv.requestFocus() }
         resetOsdTimer()
     }
 
@@ -660,6 +747,7 @@ class IptvActivity : AppCompatActivity() {
     }
 
     private fun closeGuide() {
+        if (movingChannelUrl != null) finishChannelMove()
         guideOverlay.visibility = View.GONE
         if (osdBar.visibility == View.VISIBLE) {
             osdBar.post { btnAv.requestFocus() }
@@ -697,8 +785,7 @@ class IptvActivity : AppCompatActivity() {
                         val fmt = g.getTrackFormat(i)
                         val lang = fmt.language?.uppercase() ?: "Track ${i + 1}"
                         val label = fmt.label?.takeIf { it.isNotBlank() } ?: lang
-                        val isSel = g.isTrackSelected(i)
-                        val mark = if (isSel) " ✓" else ""
+                        val mark = if (g.isTrackSelected(i)) " ✓" else ""
                         options.add("♪ Audio: $label$mark" to {
                             ts.parameters = ts.buildUponParameters()
                                 .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
@@ -713,8 +800,7 @@ class IptvActivity : AppCompatActivity() {
                         val fmt = g.getTrackFormat(i)
                         if (fmt.height <= 0) continue
                         val label = "${fmt.height}p"
-                        val isSel = g.isTrackSelected(i)
-                        val mark = if (isSel) " ✓" else ""
+                        val mark = if (g.isTrackSelected(i)) " ✓" else ""
                         options.add("▣ Video: $label$mark" to {
                             ts.parameters = ts.buildUponParameters()
                                 .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
@@ -742,13 +828,18 @@ class IptvActivity : AppCompatActivity() {
         if (event.action == KeyEvent.ACTION_DOWN) {
             if (guideOverlay.visibility == View.VISIBLE) {
                 if (event.keyCode == KeyEvent.KEYCODE_BACK) {
-                    if (currentChannel != null) closeGuide() else finish()
+                    if (movingChannelUrl != null) {
+                        finishChannelMove()
+                    } else if (currentChannel != null) {
+                        closeGuide()
+                    } else {
+                        finish()
+                    }
                     return true
                 }
                 return super.dispatchKeyEvent(event)
             }
 
-            // Video playing mode
             val osdVisible = osdBar.visibility == View.VISIBLE
             when (event.keyCode) {
                 KeyEvent.KEYCODE_CHANNEL_UP -> {
@@ -786,7 +877,6 @@ class IptvActivity : AppCompatActivity() {
                         return true
                     }
                     resetOsdTimer()
-                    // Let focused OSD button navigate cleanly left/right
                     return super.dispatchKeyEvent(event)
                 }
                 KeyEvent.KEYCODE_DPAD_UP -> {
@@ -794,11 +884,7 @@ class IptvActivity : AppCompatActivity() {
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (!osdVisible) {
-                        showOsd(focusFirstButton = true)
-                    } else {
-                        stepChannel(+1)
-                    }
+                    if (!osdVisible) showOsd(focusFirstButton = true) else stepChannel(+1)
                     return true
                 }
             }
@@ -829,7 +915,7 @@ class IptvActivity : AppCompatActivity() {
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             background = sel
-            setPadding(dp(13), dp(8), dp(13), dp(8))
+            setPadding(dp(14), dp(8), dp(14), dp(8))
             isFocusable = true
             isClickable = true
             setOnFocusChangeListener { v, hasFocus ->
@@ -841,6 +927,35 @@ class IptvActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
+        }
+    }
+
+    private fun makeSmallHeaderBtn(label: String, onClick: () -> Unit): TextView {
+        val focused = GradientDrawable().apply {
+            cornerRadius = dp(14).toFloat()
+            setColor(Color.parseColor("#2563EB"))
+            setStroke(dp(2), Color.parseColor("#BFDBFE"))
+        }
+        val normal = GradientDrawable().apply {
+            cornerRadius = dp(14).toFloat()
+            setColor(Color.parseColor("#1E293B"))
+            setStroke(dp(1), Color.parseColor("#475569"))
+        }
+        val sel = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), focused)
+            addState(intArrayOf(android.R.attr.state_selected), focused)
+            addState(intArrayOf(), normal)
+        }
+        return TextView(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            background = sel
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            isFocusable = true
+            isClickable = true
+            setOnClickListener { onClick() }
         }
     }
 
@@ -862,16 +977,16 @@ class IptvActivity : AppCompatActivity() {
         }
     }
 
-    private fun makeChannelSelector(isPlaying: Boolean): StateListDrawable {
+    private fun makeChannelSelector(isPlaying: Boolean, isMoving: Boolean): StateListDrawable {
         val focused = GradientDrawable().apply {
             cornerRadius = dp(10).toFloat()
-            setColor(Color.parseColor("#2563EB"))
-            setStroke(dp(2), Color.parseColor("#BFDBFE"))
+            setColor(Color.parseColor(if (isMoving) "#1D4ED8" else "#2563EB"))
+            setStroke(dp(2), Color.parseColor(if (isMoving) "#FACC15" else "#BFDBFE"))
         }
         val normal = GradientDrawable().apply {
             cornerRadius = dp(10).toFloat()
-            setColor(Color.parseColor(if (isPlaying) "#172554" else "#1E293B"))
-            setStroke(dp(1), Color.parseColor(if (isPlaying) "#60A5FA" else "#334155"))
+            setColor(Color.parseColor(if (isMoving) "#1D4ED8" else if (isPlaying) "#172554" else "#1E293B"))
+            setStroke(dp(1), Color.parseColor(if (isMoving) "#FACC15" else if (isPlaying) "#60A5FA" else "#334155"))
         }
         return StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), focused)
