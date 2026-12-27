@@ -134,9 +134,9 @@ class MainActivity : AppCompatActivity() {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(
-                    Color.parseColor("#0B1424"),
-                    Color.parseColor("#070D17"),
-                    Color.parseColor("#060A12")
+                    Color.parseColor("#1E3A5F"),
+                    Color.parseColor("#162A47"),
+                    Color.parseColor("#0F1E36")
                 )
             )
         }
@@ -200,8 +200,9 @@ class MainActivity : AppCompatActivity() {
         })
 
         // Live TV icon
+       
         topBar.addView(makeVectorIconButton(drawTvIcon()) {
-            startActivity(Intent(this, IptvActivity::class.java))
+            AppUtils.showTvInputDialog(this)
         })
 
         // Settings gear icon -> Quick Settings popup (Launcher Settings / Android Settings)
@@ -853,7 +854,7 @@ class MainActivity : AppCompatActivity() {
         box.addView(footer)
 
         dialog.setContentView(box)
-        dialog.window?.setLayout(dp(720), WindowManager.LayoutParams.WRAP_CONTENT)
+        dialog.window?.setLayout(dp(600), WindowManager.LayoutParams.WRAP_CONTENT)
         dialog.show()
     }
 
