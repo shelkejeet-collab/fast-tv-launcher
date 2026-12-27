@@ -279,14 +279,20 @@ object TmdbHelper {
                 }
             }
 
-            // Extra fallback for any missing OTT card (e.g. Hotstar) using family-safe trending
-            val missing = specs.map { it.first }.filter { !map.containsKey(it) }
+            // Fill ALL missing cards (Hotstar, SmartTube, Live News, etc.) with unique family-safe HD backdrops
+            val allKeys = listOf("ZEE5", "Hotstar", "Netflix", "Prime", "SmartTube", "Live News")
+            val missing = allKeys.filter { !map.containsKey(it) }
             if (missing.isNotEmpty()) {
-                try {
-                    val trendUrl = "https://api.themoviedb.org/3/trending/all/week?api_key=$key&include_adult=false"
-                    val arr = JSONObject(WeatherNewsHelper.httpGet(trendUrl, 7_000)).optJSONArray("results")
-                    if (arr != null) {
-                        var mi = 0
+                val fallbackEndpoints = listOf(
+                    "https://api.themoviedb.org/3/trending/all/week?api_key=$key&include_adult=false",
+                    "https://api.themoviedb.org/3/discover/movie?api_key=$key&include_adult=false&region=IN&with_original_language=hi|mr&sort_by=popularity.desc&page=1",
+                    "https://api.themoviedb.org/3/discover/tv?api_key=$key&include_adult=false&watch_region=IN&with_watch_providers=$SAFE_IN_PROVIDERS&sort_by=popularity.desc&page=1"
+                )
+                var mi = 0
+                for (ep in fallbackEndpoints) {
+                    if (mi >= missing.size) break
+                    try {
+                        val arr = JSONObject(WeatherNewsHelper.httpGet(ep, 7_000)).optJSONArray("results") ?: continue
                         for (i in 0 until arr.length()) {
                             if (mi >= missing.size) break
                             val obj = arr.getJSONObject(i)
@@ -299,19 +305,19 @@ object TmdbHelper {
                             usedBackdrops.add(full)
                             mi++
                         }
+                    } catch (_: Exception) {
                     }
-                } catch (_: Exception) {
                 }
             }
 
-            // Mirror keys so either name works
+            // Mirror keys so alternate names always resolve
             map["Hotstar"]?.let { map["JioHotstar"] = it }
             map["Prime"]?.let { map["Prime Video"] = it }
+            map["Live News"]?.let { map["LiveNews"] = it }
 
             onDone(map)
         }
     }
-
     private fun findPosterForProviders(
         key: String,
         providerIds: List<String>,
