@@ -80,7 +80,12 @@ class MainActivity : AppCompatActivity() {
             val now = Date()
             val timeStr = SimpleDateFormat("hh:mm a", Locale.ENGLISH).format(now)
             val dateStr = SimpleDateFormat("EEE, dd MMM", Locale.ENGLISH).format(now)
-            tvClock.text = "$timeStr  |  $dateStr"
+            val parts = mutableListOf<String>()
+            if (Prefs.getShowClock(this@MainActivity)) parts.add(timeStr)
+            if (Prefs.getShowDate(this@MainActivity)) parts.add(dateStr)
+            tvClock.text = parts.joinToString("  |  ")
+            tvClock.visibility = if (parts.isEmpty()) View.GONE else View.VISIBLE
+            tvWeather.visibility = if (Prefs.getShowWeather(this@MainActivity)) View.VISIBLE else View.GONE
             updateNetworkAndVpnIcons()
             updateNowPlaying()
             handler.postDelayed(this, 4_000L)
@@ -491,7 +496,7 @@ class MainActivity : AppCompatActivity() {
                 AppUtils.launchSmartTubeOrYouTube(this)
             },
             OttSpec("Live News", "((•))", "#0B192C", "#164E63", "#22D3EE") {
-                startActivity(Intent(this, IptvActivity::class.java))
+               startActivity(Intent(this, IptvActivity::class.java).putExtra("initial_tab", "News"))
             }
         )
         ottSpecs.forEachIndexed { i, spec ->
@@ -1148,8 +1153,11 @@ class MainActivity : AppCompatActivity() {
         tvHeroTitle.text = item.title
         tvHeroSub.text = item.meta
         tvHeroProvider.text = item.providerName
+       val reqIndex = heroIndex
+        ivHeroBackdrop.setImageDrawable(null)
         TmdbHelper.loadBitmap(item.backdropUrl) { bmp ->
             runOnUiThread {
+                if (heroIndex != reqIndex) return@runOnUiThread
                 if (bmp != null) ivHeroBackdrop.setImageBitmap(bmp) else ivHeroBackdrop.setImageDrawable(null)
             }
         }
