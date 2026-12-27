@@ -105,4 +105,13 @@ object Prefs {
 
     fun getWallpaperUri(ctx: Context): String = sp(ctx).getString("custom_wallpaper_uri", "") ?: ""
     fun setWallpaperUri(ctx: Context, uri: String) = sp(ctx).edit().putString("custom_wallpaper_uri", uri).apply()
+fun getShowClock(ctx: Context): Boolean = sp(ctx).getBoolean("show_clock", true)
+    fun setShowClock(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("show_clock", v).apply()
+
+    fun getShowDate(ctx: Context): Boolean = sp(ctx).getBoolean("show_date", true)
+    fun setShowDate(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("show_date", v).apply()
+
+    fun getShowWeather(ctx: Context): Boolean = sp(ctx).getBoolean("show_weather", true)
+    fun setShowWeather(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("show_weather", v).apply()
 }
+    
