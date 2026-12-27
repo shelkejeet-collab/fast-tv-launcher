@@ -57,6 +57,15 @@ object Prefs {
         return added
     }
 
+    fun getChannelOrder(ctx: Context): List<String> {
+        val raw = sp(ctx).getString("iptv_channel_order", "") ?: ""
+        return if (raw.isBlank()) emptyList() else raw.split("||").filter { it.isNotBlank() }
+    }
+
+    fun setChannelOrder(ctx: Context, urls: List<String>) {
+        sp(ctx).edit().putString("iptv_channel_order", urls.joinToString("||")).apply()
+    }
+
     fun getIptvPackages(ctx: Context): Set<String> =
         sp(ctx).getStringSet("iptv_custom_packages", emptySet())?.toSet() ?: emptySet()
 
@@ -69,38 +78,31 @@ object Prefs {
     fun setOttMapping(ctx: Context, key: String, pkg: String) =
         sp(ctx).edit().putString("ott_map_$key", pkg).apply()
 
-    // === NEW v2.2: Hide Apps ===
+    // === v2.2: Hidden Apps, Custom App Order & Wallpaper ===
     fun getHiddenPackages(ctx: Context): Set<String> =
         sp(ctx).getStringSet("hidden_app_packages", emptySet())?.toSet() ?: emptySet()
-
-    fun setHiddenPackages(ctx: Context, pkgs: Set<String>) =
-        sp(ctx).edit().putStringSet("hidden_app_packages", pkgs).apply()
 
     fun hidePackage(ctx: Context, pkg: String) {
         val set = getHiddenPackages(ctx).toMutableSet()
         set.add(pkg)
-        setHiddenPackages(ctx, set)
+        sp(ctx).edit().putStringSet("hidden_app_packages", set).apply()
     }
 
     fun unhidePackage(ctx: Context, pkg: String) {
         val set = getHiddenPackages(ctx).toMutableSet()
         set.remove(pkg)
-        setHiddenPackages(ctx, set)
+        sp(ctx).edit().putStringSet("hidden_app_packages", set).apply()
     }
 
-    // === NEW v2.2: Custom App Order (Move App) ===
     fun getAppOrder(ctx: Context): List<String> {
         val raw = sp(ctx).getString("custom_app_order", "") ?: ""
         return if (raw.isBlank()) emptyList() else raw.split(",").filter { it.isNotBlank() }
     }
 
-    fun setAppOrder(ctx: Context, order: List<String>) =
-        sp(ctx).edit().putString("custom_app_order", order.distinct().joinToString(",")).apply()
+    fun setAppOrder(ctx: Context, pkgs: List<String>) {
+        sp(ctx).edit().putString("custom_app_order", pkgs.joinToString(",")).apply()
+    }
 
-    // === NEW v2.2: Custom Background Wallpaper ===
-    fun getWallpaperUri(ctx: Context): String =
-        sp(ctx).getString("home_wallpaper_uri", "") ?: ""
-
-    fun setWallpaperUri(ctx: Context, uri: String) =
-        sp(ctx).edit().putString("home_wallpaper_uri", uri).apply()
+    fun getWallpaperUri(ctx: Context): String = sp(ctx).getString("custom_wallpaper_uri", "") ?: ""
+    fun setWallpaperUri(ctx: Context, uri: String) = sp(ctx).edit().putString("custom_wallpaper_uri", uri).apply()
 }
