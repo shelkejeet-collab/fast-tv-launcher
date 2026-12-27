@@ -75,6 +75,8 @@ class AllAppsActivity : AppCompatActivity() {
         override fun run() {
             val now = Date()
             tvClock.text = SimpleDateFormat("hh:mm a", Locale.ENGLISH).format(now)
+            tvClock.visibility = if (Prefs.getShowClock(this@AllAppsActivity)) View.VISIBLE else View.GONE
+            tvWeather.visibility = if (Prefs.getShowWeather(this@AllAppsActivity)) View.VISIBLE else View.GONE
             updateNetworkIcons()
             handler.postDelayed(this, 10_000L)
         }
