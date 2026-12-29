@@ -81,13 +81,27 @@ object M3uParser {
             text.contains("lokmat") || text.contains("saam") || text.contains("lokshahi") ||
             text.contains("aaj tak") || text.contains("ndtv") || text.contains("pudhari")
         ) tags.add("News")
-        if (text.contains("sport") || text.contains("cricket") || text.contains("sony ten") ||
-            text.contains("star sports") || text.contains("dd sports")
+        if (text.contains("sport") || text.contains("cricket") || text.contains("espn") ||
+            text.contains("sony ten") || text.contains("sony six") || text.contains("star sports") ||
+            text.contains("dd sports")
         ) tags.add("Sports")
         if (text.contains("movie") || text.contains("cinema") || text.contains("talkies") ||
-            text.contains("gold") || text.contains("max") || text.contains("b4u")
+            text.contains("gold") || text.contains("max") || text.contains("b4u movies") ||
+            text.contains("bollywood") || text.contains("hollywood") || text.contains("filmrise") ||
+            text.contains("warner") || text.contains("fox action") || text.contains("mgm")
         ) tags.add("Movies")
-        if (text.contains("entertain") || text.contains("music") || text.contains("general") ||
+        if (text.contains("music") || text.contains("9xm") || text.contains("mtv") ||
+            text.contains("zing") || text.contains("mastiii") || text.contains("b4u music") ||
+            text.contains("7s music") || text.contains("sony mix") || text.contains("zoom") ||
+            text.contains("vh1") || text.contains("hits")
+        ) tags.add("Music")
+        if (text.contains("info") || text.contains("discovery") || text.contains("nat geo") ||
+            text.contains("national geographic") || text.contains("history") || text.contains("travel") ||
+            text.contains("animal planet") || text.contains("bbc earth") || text.contains("nasa") ||
+            text.contains("science") || text.contains("epic") || text.contains("tlc") ||
+            text.contains("documentary")
+        ) tags.add("Info")
+        if (text.contains("entertain") || text.contains("general") ||
             text.contains("star") || text.contains("zee") || text.contains("colors") ||
             text.contains("sony") || text.contains("dd ") || text.contains("dangal")
         ) tags.add("Entertainment")
