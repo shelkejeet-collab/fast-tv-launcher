@@ -342,7 +342,11 @@ class AllAppsActivity : AppCompatActivity() {
         optionsPanel.addView(btnOptHide)
         optionsPanel.addView(btnOptInfo)
         optionsPanel.addView(btnOptUninstall)
-
+val btnOptHidden = makePanelButton("Hidden Apps (✓)") {
+            closeOptionsPanel()
+            showHiddenAppsChecklist()
+        }
+        optionsPanel.addView(btnOptHidden)
         val panelLp = FrameLayout.LayoutParams(dp(300), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply {
             marginEnd = dp(32)
         }
@@ -356,7 +360,34 @@ class AllAppsActivity : AppCompatActivity() {
         prefs.getStringSet("hidden_apps", emptySet())?.toSet() ?: emptySet()
 
     private fun setHiddenApps(set: Set<String>) {
-        prefs.edit().putStringSet("hidden_apps", set).apply()
+        prefs.edit().putStringSet("hidden_apps", HashSet(set)).commit()
+    }
+
+    private fun showHiddenAppsChecklist() {
+        val allInstalled = AppUtils.getInstalledLaunchableApps(this)
+            .sortedBy { it.label.lowercase() }
+        val hidden = getHiddenApps().toMutableSet()
+        val labels = allInstalled.map { it.label }.toTypedArray()
+        val checked = BooleanArray(allInstalled.size) { i ->
+            hidden.contains(allInstalled[i].packageName)
+        }
+        val d = AlertDialog.Builder(this)
+            .setTitle("Hidden Apps (✓ = लपवलेले)")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                val pkg = allInstalled[which].packageName
+                if (isChecked) hidden.add(pkg) else hidden.remove(pkg)
+                setHiddenApps(hidden)
+            }
+            .setPositiveButton("Done") { _, _ ->
+                loadAppsAndRender()
+            }
+            .setOnCancelListener {
+                loadAppsAndRender()
+            }
+            .create()
+        d.show()
+        d.window?.setGravity(Gravity.END or Gravity.CENTER_VERTICAL)
+        d.window?.setLayout(dp(360), dp(520))
     }
 
     private fun getAppOrder(): List<String> =
