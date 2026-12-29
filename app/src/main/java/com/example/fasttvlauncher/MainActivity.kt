@@ -337,10 +337,17 @@ class MainActivity : AppCompatActivity() {
         btnMediaQueue = makeTinyCtl("≡") { showMediaQueueDialog() }.apply {
             visibility = View.GONE
         }
-        val btnMediaClose = makeTinyCtl("✕") {
+       val btnMediaClose = makeTinyCtl("✕") {
             setMediaLocked(false)
-            mediaDismissedTrack = tvMediaTitle.text.toString()
-            activeController?.transportControls?.pause()
+            val ctrl = activeController
+            val t = tvMediaTitle.text?.toString().orEmpty()
+            if (ctrl != null) {
+                mediaDismissedTrack = "${ctrl.packageName}|$t"
+                try { ctrl.transportControls.pause() } catch (_: Exception) {}
+                try { ctrl.transportControls.stop() } catch (_: Exception) {}
+            } else {
+                mediaDismissedTrack = t
+            }
             mediaBar.visibility = View.INVISIBLE
         }
 
@@ -1450,37 +1457,62 @@ class MainActivity : AppCompatActivity() {
             val msm = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
             val comp = ComponentName(this, MediaNotificationListener::class.java)
             val sessions = msm.getActiveSessions(comp)
-            val target = sessions.firstOrNull {
+
+            // 1st priority: Actively playing / buffering (e.g. VLC playing beats paused JioSaavn!)
+            val playingTarget = sessions.firstOrNull {
                 val st = it.playbackState?.state
                 st == PlaybackState.STATE_PLAYING ||
                     st == PlaybackState.STATE_BUFFERING ||
                     st == PlaybackState.STATE_SKIPPING_TO_NEXT ||
-                    st == PlaybackState.STATE_SKIPPING_TO_PREVIOUS ||
-                    st == PlaybackState.STATE_PAUSED
+                    st == PlaybackState.STATE_SKIPPING_TO_PREVIOUS
             }
+
+            // 2nd priority: Paused session (only if not dismissed with ✕)
+            val pausedTarget = if (playingTarget == null) {
+                sessions.firstOrNull {
+                    if (it.playbackState?.state != PlaybackState.STATE_PAUSED) return@firstOrNull false
+                    val meta = it.metadata
+                    val t = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
+                        ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+                        ?: ""
+                    val key = "${it.packageName}|$t"
+                    key != mediaDismissedTrack && t != mediaDismissedTrack
+                }
+            } else null
+
+            val target = playingTarget ?: pausedTarget
             if (target != null) {
                 val meta = target.metadata
                 val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
                     ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
-                    ?: "Now Playing"
+                    ?: target.packageName.substringAfterLast('.').ifBlank { "Now Playing" }
                 val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
                     ?: meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
                     ?: target.packageName.substringAfterLast('.')
                 val isPlaying = target.playbackState?.state == PlaybackState.STATE_PLAYING
-                if (title != mediaDismissedTrack) {
+                val key = "${target.packageName}|$title"
+
+                if (isPlaying) {
                     mediaDismissedTrack = ""
-                    activeController = target
-                    val hasQueue = !target.queue.isNullOrEmpty()
-                    btnMediaQueue.visibility = if (hasQueue) View.VISIBLE else View.GONE
-                    tvMediaTitle.text = title
-                    if (!mediaLocked) {
-                        val qHint = if (hasQueue) " • Queue: ${target.queue?.size ?: 0}" else " • OK: रिमोट"
-                        tvMediaSub.text = (if (isPlaying) "Now Playing • $artist" else "Paused • $artist") + qHint
-                    }
-                    btnMediaPlay.text = if (isPlaying) "⏸" else "▶"
-                    mediaBar.visibility = View.VISIBLE
+                } else if (key == mediaDismissedTrack) {
+                    activeController = null
+                    mediaLocked = false
+                    btnMediaQueue.visibility = View.GONE
+                    mediaBar.visibility = View.INVISIBLE
                     return
                 }
+
+                activeController = target
+                val hasQueue = !target.queue.isNullOrEmpty()
+                btnMediaQueue.visibility = if (hasQueue) View.VISIBLE else View.GONE
+                tvMediaTitle.text = title
+                if (!mediaLocked) {
+                    val qHint = if (hasQueue) " • Queue: ${target.queue?.size ?: 0}" else " • OK: रिमोट"
+                    tvMediaSub.text = (if (isPlaying) "Now Playing • $artist" else "Paused • $artist") + qHint
+                }
+                btnMediaPlay.text = if (isPlaying) "⏸" else "▶"
+                mediaBar.visibility = View.VISIBLE
+                return
             }
         } catch (_: SecurityException) {
         } catch (_: Exception) {
