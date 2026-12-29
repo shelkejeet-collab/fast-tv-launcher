@@ -113,7 +113,7 @@ fun getShowClock(ctx: Context): Boolean = sp(ctx).getBoolean("show_clock", true)
 
     fun getShowWeather(ctx: Context): Boolean = sp(ctx).getBoolean("show_weather", true)
     fun setShowWeather(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("show_weather", v).apply()
-}
+
     // === v2.8: Dual IPTV Playlist (Built-in + Custom/Local) ===
     const val DEFAULT_WISHES_URL =
         "https://raw.githubusercontent.com/shelkejeet-collab/fast-tv-launcher/main/wishes.json"
@@ -179,4 +179,5 @@ fun getShowClock(ctx: Context): Boolean = sp(ctx).getBoolean("show_clock", true)
             .putStringSet(keyCatAdd(cat), HashSet(addSet))
             .putStringSet(keyCatRem(cat), HashSet(remSet))
             .commit()
+    }
     }
