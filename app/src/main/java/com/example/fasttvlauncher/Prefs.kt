@@ -153,3 +153,30 @@ fun getShowClock(ctx: Context): Boolean = sp(ctx).getBoolean("show_clock", true)
         if (hidden) next.add(pkg) else next.remove(pkg)
         sp(ctx).edit().putStringSet("hidden_apps", HashSet(next)).commit()
     }
+    // === v2.8: Per-channel Category Add / Remove (removed stays safe in All) ===
+    private fun keyCatAdd(cat: String) = "cat_add_${cat.lowercase()}"
+    private fun keyCatRem(cat: String) = "cat_rem_${cat.lowercase()}"
+
+    fun getCategoryAddedUrls(ctx: Context, cat: String): Set<String> =
+        sp(ctx).getStringSet(keyCatAdd(cat), emptySet())?.toSet() ?: emptySet()
+
+    fun getCategoryRemovedUrls(ctx: Context, cat: String): Set<String> =
+        sp(ctx).getStringSet(keyCatRem(cat), emptySet())?.toSet() ?: emptySet()
+
+    fun addChannelToCategory(ctx: Context, cat: String, url: String) {
+        val addSet = getCategoryAddedUrls(ctx, cat).toMutableSet().apply { add(url) }
+        val remSet = getCategoryRemovedUrls(ctx, cat).toMutableSet().apply { remove(url) }
+        sp(ctx).edit()
+            .putStringSet(keyCatAdd(cat), HashSet(addSet))
+            .putStringSet(keyCatRem(cat), HashSet(remSet))
+            .commit()
+    }
+
+    fun removeChannelFromCategory(ctx: Context, cat: String, url: String) {
+        val addSet = getCategoryAddedUrls(ctx, cat).toMutableSet().apply { remove(url) }
+        val remSet = getCategoryRemovedUrls(ctx, cat).toMutableSet().apply { add(url) }
+        sp(ctx).edit()
+            .putStringSet(keyCatAdd(cat), HashSet(addSet))
+            .putStringSet(keyCatRem(cat), HashSet(remSet))
+            .commit()
+    }
