@@ -693,21 +693,157 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "या ॲपने Queue दिलेली नाही", Toast.LENGTH_SHORT).show()
             return
         }
-        val labels = queue.mapIndexed { idx, qi ->
+
+        val activeQueueId = ctrl.playbackState?.activeQueueItemId ?: -1L
+        val currentTitle = tvMediaTitle.text?.toString().orEmpty()
+
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F50F241D"))
+                setStroke(dp(2), Color.parseColor("#22C55E"))
+                cornerRadius = dp(14).toFloat()
+            }
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), 0, dp(4), dp(8))
+        }
+        val hdrTitle = TextView(this).apply {
+            text = "♪ पुढील गाणी (Queue • ${queue.size})"
+            setTextColor(Color.parseColor("#86EFAC"))
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val hdrHint = TextView(this).apply {
+            text = "OK: वाजवा  •  BACK: बंद"
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 11f
+        }
+        header.addView(hdrTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(hdrHint)
+        box.addView(header)
+
+        val scroll = ScrollView(this)
+        val listLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        var focusTarget: View? = null
+        queue.forEachIndexed { idx, qi ->
             val title = qi.description?.title?.toString().orEmpty().ifBlank { "Track ${idx + 1}" }
             val sub = qi.description?.subtitle?.toString().orEmpty()
-            if (sub.isNotBlank()) "${idx + 1}. $title — $sub" else "${idx + 1}. $title"
-        }.toTypedArray()
+            val isCurrent = (activeQueueId != -1L && qi.queueId == activeQueueId) ||
+                (activeQueueId == -1L && currentTitle.isNotBlank() && title.contains(currentTitle.take(18), ignoreCase = true))
 
-        AlertDialog.Builder(this)
-            .setTitle("पुढील गाणी (Queue)")
-            .setItems(labels) { _, which ->
-                val qid = queue.getOrNull(which)?.queueId ?: return@setItems
-                ctrl.transportControls.skipToQueueItem(qid)
-                handler.postDelayed({ updateNowPlaying() }, 300L)
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isFocusable = true
+                isClickable = true
+                setPadding(dp(12), dp(9), dp(12), dp(9))
+                background = StateListDrawable().apply {
+                    addState(
+                        intArrayOf(android.R.attr.state_focused),
+                        GradientDrawable().apply {
+                            setColor(Color.parseColor("#1D4E38"))
+                            setStroke(dp(2), Color.parseColor("#4ADE80"))
+                            cornerRadius = dp(10).toFloat()
+                        }
+                    )
+                    addState(
+                        intArrayOf(),
+                        GradientDrawable().apply {
+                            setColor(Color.parseColor(if (isCurrent) "#163829" else "#12201C"))
+                            setStroke(dp(1), Color.parseColor(if (isCurrent) "#22C55E" else "#234237"))
+                            cornerRadius = dp(10).toFloat()
+                        }
+                    )
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(6) }
+                setOnClickListener {
+                    ctrl.transportControls.skipToQueueItem(qi.queueId)
+                    dialog.dismiss()
+                    handler.postDelayed({ updateNowPlaying() }, 300L)
+                }
             }
-            .setNegativeButton("बंद करा", null)
-            .show()
+
+            val badge = TextView(this).apply {
+                text = if (isCurrent) "▶" else "${idx + 1}"
+                setTextColor(if (isCurrent) Color.parseColor("#4ADE80") else Color.parseColor("#94A3B8"))
+                textSize = 13f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(28), LinearLayout.LayoutParams.WRAP_CONTENT)
+            }
+
+            val textCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(6), 0, 0, 0)
+            }
+            val tvTitle = TextView(this).apply {
+                text = title
+                setTextColor(if (isCurrent) Color.parseColor("#DCFCE7") else Color.WHITE)
+                textSize = 13f
+                typeface = if (isCurrent) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            textCol.addView(tvTitle)
+            if (sub.isNotBlank()) {
+                textCol.addView(TextView(this).apply {
+                    text = sub
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    textSize = 11f
+                    isSingleLine = true
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+            }
+
+            row.addView(badge)
+            row.addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            listLayout.addView(row)
+            if (isCurrent || (focusTarget == null && idx == 0)) {
+                focusTarget = row
+            }
+        }
+
+        scroll.addView(listLayout)
+        box.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(260)))
+
+        val footer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, dp(8), 0, 0)
+        }
+        val btnClose = makeSubtlePill("बंद करा") { dialog.dismiss() }
+        footer.addView(btnClose)
+        box.addView(footer)
+
+        dialog.setContentView(box)
+        dialog.window?.apply {
+            setDimAmount(0.25f)
+            setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+            val loc = IntArray(2)
+            mediaBar.getLocationOnScreen(loc)
+            val lp = attributes
+            lp.y = (loc[1] + mediaBar.height + dp(2)).coerceAtLeast(dp(56))
+            lp.width = mediaBar.width.coerceAtLeast(dp(460))
+            lp.height = WindowManager.LayoutParams.WRAP_CONTENT
+            attributes = lp
+        }
+        dialog.show()
+        focusTarget?.requestFocus()
     }
 
     // === v2.8: WISHES.JSON DATE-WISE HERO CARD + DETAILS POPUP + AUDIO ===
