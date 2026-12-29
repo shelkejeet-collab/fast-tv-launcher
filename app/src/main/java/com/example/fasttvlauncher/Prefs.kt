@@ -114,4 +114,42 @@ fun getShowClock(ctx: Context): Boolean = sp(ctx).getBoolean("show_clock", true)
     fun getShowWeather(ctx: Context): Boolean = sp(ctx).getBoolean("show_weather", true)
     fun setShowWeather(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("show_weather", v).apply()
 }
-    
+    // === v2.8: Dual IPTV Playlist (Built-in + Custom/Local) ===
+    const val DEFAULT_WISHES_URL =
+        "https://raw.githubusercontent.com/shelkejeet-collab/fast-tv-launcher/main/wishes.json"
+
+    fun getCustomM3uUrl(ctx: Context): String =
+        sp(ctx).getString("custom_m3u_url", "")?.trim() ?: ""
+
+    fun setCustomM3uUrl(ctx: Context, v: String) =
+        sp(ctx).edit().putString("custom_m3u_url", v.trim()).commit()
+
+    fun clearCustomM3u(ctx: Context) =
+        sp(ctx).edit()
+            .putString("custom_m3u_url", "")
+            .putString("m3u_local_uri", "")
+            .commit()
+
+    // === v2.8: Best Wishes / Panchang Date-Wise Card ===
+    fun getWishesEnabled(ctx: Context): Boolean =
+        sp(ctx).getBoolean("wishes_enabled", true)
+
+    fun setWishesEnabled(ctx: Context, v: Boolean) =
+        sp(ctx).edit().putBoolean("wishes_enabled", v).apply()
+
+    fun getWishesUrl(ctx: Context): String =
+        sp(ctx).getString("wishes_url", DEFAULT_WISHES_URL)?.trim().takeUnless { it.isNullOrEmpty() }
+            ?: DEFAULT_WISHES_URL
+
+    fun setWishesUrl(ctx: Context, v: String) =
+        sp(ctx).edit().putString("wishes_url", v.trim()).apply()
+
+    // === v2.8: Safe Hidden Apps Toggle (fixes SharedPreferences Set bug) ===
+    fun getHiddenSetV28(ctx: Context): Set<String> =
+        sp(ctx).getStringSet("hidden_apps", emptySet())?.toSet() ?: emptySet()
+
+    fun setAppHiddenV28(ctx: Context, pkg: String, hidden: Boolean) {
+        val next = getHiddenSetV28(ctx).toMutableSet()
+        if (hidden) next.add(pkg) else next.remove(pkg)
+        sp(ctx).edit().putStringSet("hidden_apps", HashSet(next)).commit()
+    }
