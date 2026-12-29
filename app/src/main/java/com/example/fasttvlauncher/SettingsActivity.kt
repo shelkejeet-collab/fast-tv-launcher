@@ -258,7 +258,7 @@ class SettingsActivity : AppCompatActivity() {
                 isClickable = true
             }
             val icon = ImageView(this).apply {
-                setImageDrawable(app.icon)
+              setImageDrawable(try { packageManager.getApplicationIcon(app.packageName) } catch (_: Exception) { null })
                 scaleType = ImageView.ScaleType.FIT_CENTER
             }
             val title = TextView(this).apply {
