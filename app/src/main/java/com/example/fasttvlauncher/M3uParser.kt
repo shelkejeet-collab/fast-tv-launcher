@@ -5,7 +5,8 @@ data class ChannelItem(
     val url: String,
     val group: String,
     val logo: String,
-    val tags: Set<String>
+    val tags: Set<String>,
+    val isCustom: Boolean = false
 )
 
 object M3uParser {
@@ -22,7 +23,7 @@ object M3uParser {
         "b4u", "dangal", "shemaroo", "star gold", "sony max", "bollywood", "india"
     )
 
-    fun parse(content: String): List<ChannelItem> {
+    fun parse(content: String, isCustom: Boolean = false): List<ChannelItem> {
         val out = mutableListOf<ChannelItem>()
         val seen = HashSet<String>()
         var pendingName = ""
@@ -45,8 +46,18 @@ object M3uParser {
             } else if (!line.startsWith("#") && (line.startsWith("http://") || line.startsWith("https://"))) {
                 if (seen.add(line)) {
                     val name = pendingName.ifEmpty { "Live Channel ${out.size + 1}" }
-                    val tags = classify(name, pendingGroup)
-                    out.add(ChannelItem(name, line, pendingGroup.ifEmpty { "General" }, pendingLogo, tags))
+                    val tags = classify(name, pendingGroup).toMutableSet()
+                    if (isCustom) tags.add("Custom")
+                    out.add(
+                        ChannelItem(
+                            name = name,
+                            url = line,
+                            group = pendingGroup.ifEmpty { if (isCustom) "Custom" else "General" },
+                            logo = pendingLogo,
+                            tags = tags,
+                            isCustom = isCustom
+                        )
+                    )
                 }
                 pendingName = ""
                 pendingGroup = ""
