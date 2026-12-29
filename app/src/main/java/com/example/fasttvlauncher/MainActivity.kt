@@ -15,7 +15,9 @@ import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
+import android.media.AudioAttributes
 import android.media.MediaMetadata
+import android.media.MediaPlayer
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
@@ -40,11 +42,23 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
+
+    private data class WishSlide(
+        val badge: String,
+        val title: String,
+        val subtitle: String,
+        val details: String,
+        val imageUrl: String,
+        val audioUrl: String
+    )
 
     private lateinit var ivWallpaper: ImageView
     private lateinit var ivNetIcon: ImageView
@@ -62,18 +76,26 @@ class MainActivity : AppCompatActivity() {
 
     private val ottBackdrops = mutableMapOf<String, ImageView>()
 
-    // Center auto-show / auto-hide Now Playing bar
+    // Center auto-show / auto-hide Now Playing bar + Sticky Remote Mode
     private lateinit var mediaBar: LinearLayout
     private lateinit var tvMediaTitle: TextView
     private lateinit var tvMediaSub: TextView
     private lateinit var btnMediaPlay: TextView
+    private lateinit var btnMediaQueue: TextView
     private var activeController: MediaController? = null
     private var mediaDismissedTrack: String = ""
+    private var mediaLocked: Boolean = false
 
-    private var slides: List<FeaturedItem> = emptyList()
+    // Audio player for Wishes / Panchang popup
+    private var wishMediaPlayer: MediaPlayer? = null
+
+    private var wishSlide: WishSlide? = null
+    private var tmdbSlides: List<FeaturedItem> = emptyList()
     private var heroIndex = 0
     private var currentNetMode = -1 // 0=offline, 1=wifi, 2=ethernet
     private val handler = Handler(Looper.getMainLooper())
+
+    private fun totalSlideCount(): Int = (if (wishSlide != null) 1 else 0) + tmdbSlides.size
 
     private val clockTick = object : Runnable {
         override fun run() {
@@ -94,8 +116,9 @@ class MainActivity : AppCompatActivity() {
 
     private val heroAutoSlide = object : Runnable {
         override fun run() {
-            if (slides.size > 1) {
-                heroIndex = (heroIndex + 1) % slides.size
+            val count = totalSlideCount()
+            if (count > 1) {
+                heroIndex = (heroIndex + 1) % count
                 showHeroSlide()
             }
             handler.postDelayed(this, 6_000L)
@@ -106,6 +129,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(buildUi())
         loadWallpaper()
+        loadWishes()
         loadFeatured()
         loadOttPosters()
         refreshWeatherAndNews()
@@ -116,6 +140,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         OverlayWidgetService.setLauncherVisible(this, true)
         loadWallpaper()
+        loadWishes()
         handler.removeCallbacks(clockTick)
         handler.post(clockTick)
         handler.removeCallbacks(heroAutoSlide)
@@ -129,9 +154,48 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         handler.removeCallbacks(clockTick)
         handler.removeCallbacks(heroAutoSlide)
+        mediaLocked = false
+        stopWishAudio()
         mediaBar.visibility = View.INVISIBLE
         OverlayWidgetService.setLauncherVisible(this, false)
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        stopWishAudio()
+        super.onDestroy()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (mediaLocked && event.action == KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    activeController?.transportControls?.skipToPrevious()
+                    handler.postDelayed({ updateNowPlaying() }, 250L)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    activeController?.transportControls?.skipToNext()
+                    handler.postDelayed({ updateNowPlaying() }, 250L)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                    toggleActiveMediaPlayback()
+                    return true
+                }
+                KeyEvent.KEYCODE_BACK -> {
+                    setMediaLocked(false)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (!activeController?.queue.isNullOrEmpty()) {
+                        showMediaQueueDialog()
+                    }
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun buildUi(): View {
@@ -205,7 +269,6 @@ class MainActivity : AppCompatActivity() {
         })
 
         // Live TV icon
-       
         topBar.addView(makeVectorIconButton(drawTvIcon()) {
             AppUtils.showTvInputDialog(this)
         })
@@ -217,6 +280,7 @@ class MainActivity : AppCompatActivity() {
 
         // Refresh icon
         topBar.addView(makeVectorIconButton(drawRefreshIcon()) {
+            loadWishes()
             loadFeatured()
             loadOttPosters()
             loadAppsRow()
@@ -225,14 +289,21 @@ class MainActivity : AppCompatActivity() {
             updateNowPlaying()
         })
 
-        // Center auto-show / auto-hide Now Playing bar
+        // Center auto-show / auto-hide Now Playing bar (supports Sticky Remote Control!)
         val centerWrap = FrameLayout(this)
         mediaBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = makeCardDrawable("#132035", "#2F4566", "#38BDF8", 14)
             setPadding(dp(12), dp(5), dp(10), dp(5))
+            isFocusable = true
+            isClickable = true
             visibility = View.INVISIBLE
+            setOnClickListener {
+                if (activeController != null) {
+                    setMediaLocked(!mediaLocked)
+                }
+            }
         }
         val mediaIcon = TextView(this).apply {
             text = "♪"
@@ -261,24 +332,24 @@ class MainActivity : AppCompatActivity() {
         mediaTexts.addView(tvMediaSub)
 
         val btnMediaPrev = makeTinyCtl("⏮") { activeController?.transportControls?.skipToPrevious() }
-        btnMediaPlay = makeTinyCtl("⏸") {
-            val ctrl = activeController ?: return@makeTinyCtl
-            val playing = ctrl.playbackState?.state == PlaybackState.STATE_PLAYING
-            if (playing) ctrl.transportControls.pause() else ctrl.transportControls.play()
-            handler.postDelayed({ updateNowPlaying() }, 250L)
-        }
+        btnMediaPlay = makeTinyCtl("⏸") { toggleActiveMediaPlayback() }
         val btnMediaNext = makeTinyCtl("⏭") { activeController?.transportControls?.skipToNext() }
+        btnMediaQueue = makeTinyCtl("≡") { showMediaQueueDialog() }.apply {
+            visibility = View.GONE
+        }
         val btnMediaClose = makeTinyCtl("✕") {
+            setMediaLocked(false)
             mediaDismissedTrack = tvMediaTitle.text.toString()
             activeController?.transportControls?.pause()
             mediaBar.visibility = View.INVISIBLE
         }
 
         mediaBar.addView(mediaIcon)
-        mediaBar.addView(mediaTexts, LinearLayout.LayoutParams(dp(190), LinearLayout.LayoutParams.WRAP_CONTENT))
+        mediaBar.addView(mediaTexts, LinearLayout.LayoutParams(dp(185), LinearLayout.LayoutParams.WRAP_CONTENT))
         mediaBar.addView(btnMediaPrev)
         mediaBar.addView(btnMediaPlay)
         mediaBar.addView(btnMediaNext)
+        mediaBar.addView(btnMediaQueue)
         mediaBar.addView(btnMediaClose)
 
         centerWrap.addView(
@@ -314,7 +385,13 @@ class MainActivity : AppCompatActivity() {
             background = makeHeroCardDrawable()
             clipToOutline = true
             setOnClickListener {
-                val item = slides.getOrNull(heroIndex)
+                val wish = wishSlide
+                if (wish != null && heroIndex == 0) {
+                    showWishDetailsDialog(wish)
+                    return@setOnClickListener
+                }
+                val tmdbIdx = if (wish != null) heroIndex - 1 else heroIndex
+                val item = tmdbSlides.getOrNull(tmdbIdx)
                 when (item?.ottKey) {
                     "ZEE5" -> AppUtils.openOttCard(this@MainActivity, "ZEE5", listOf("com.graymatrix.did"))
                     "JioHotstar" -> AppUtils.openOttCard(this@MainActivity, "JioHotstar", listOf("in.startv.hotstar"))
@@ -324,16 +401,17 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             setOnKeyListener { _, keyCode, event ->
-                if (event.action == KeyEvent.ACTION_DOWN && slides.size > 1) {
+                val count = totalSlideCount()
+                if (event.action == KeyEvent.ACTION_DOWN && count > 1) {
                     when (keyCode) {
                         KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                            heroIndex = (heroIndex + 1) % slides.size
+                            heroIndex = (heroIndex + 1) % count
                             showHeroSlide()
                             restartHeroTimer()
                             true
                         }
                         KeyEvent.KEYCODE_DPAD_LEFT -> {
-                            heroIndex = (heroIndex - 1 + slides.size) % slides.size
+                            heroIndex = (heroIndex - 1 + count) % count
                             showHeroSlide()
                             restartHeroTimer()
                             true
@@ -437,8 +515,9 @@ class MainActivity : AppCompatActivity() {
             isFocusable = true
             isClickable = true
             setOnClickListener {
-                if (slides.isNotEmpty()) {
-                    heroIndex = (heroIndex - 1 + slides.size) % slides.size
+                val count = totalSlideCount()
+                if (count > 0) {
+                    heroIndex = (heroIndex - 1 + count) % count
                     showHeroSlide()
                     restartHeroTimer()
                 }
@@ -452,8 +531,9 @@ class MainActivity : AppCompatActivity() {
             isFocusable = true
             isClickable = true
             setOnClickListener {
-                if (slides.isNotEmpty()) {
-                    heroIndex = (heroIndex + 1) % slides.size
+                val count = totalSlideCount()
+                if (count > 0) {
+                    heroIndex = (heroIndex + 1) % count
                     showHeroSlide()
                     restartHeroTimer()
                 }
@@ -496,7 +576,7 @@ class MainActivity : AppCompatActivity() {
                 AppUtils.launchSmartTubeOrYouTube(this)
             },
             OttSpec("Live News", "((•))", "#0B192C", "#164E63", "#22D3EE") {
-               startActivity(Intent(this, IptvActivity::class.java).putExtra("initial_tab", "News"))
+                startActivity(Intent(this, IptvActivity::class.java).putExtra("initial_tab", "News"))
             }
         )
         ottSpecs.forEachIndexed { i, spec ->
@@ -571,6 +651,290 @@ class MainActivity : AppCompatActivity() {
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         )
         return outer
+    }
+
+    // === v2.8: STICKY NOW PLAYING REMOTE CONTROL & QUEUE ===
+    private fun setMediaLocked(locked: Boolean) {
+        mediaLocked = locked
+        if (locked) {
+            mediaBar.background = GradientDrawable().apply {
+                setColor(Color.parseColor("#132D24"))
+                setStroke(dp(2), Color.parseColor("#22C55E"))
+                cornerRadius = dp(14).toFloat()
+            }
+            tvMediaSub.text = "◀ ▶ गाणे  •  OK Play/Pause  •  BACK बंद"
+            tvMediaSub.setTextColor(Color.parseColor("#86EFAC"))
+            Toast.makeText(this, "रिमोट कंट्रोल लॉक (BACK: अनलॉक)", Toast.LENGTH_SHORT).show()
+        } else {
+            mediaBar.background = makeCardDrawable("#132035", "#2F4566", "#38BDF8", 14)
+            tvMediaSub.setTextColor(Color.parseColor("#94A3B8"))
+            updateNowPlaying()
+        }
+    }
+
+    private fun toggleActiveMediaPlayback() {
+        val ctrl = activeController ?: return
+        val playing = ctrl.playbackState?.state == PlaybackState.STATE_PLAYING
+        if (playing) ctrl.transportControls.pause() else ctrl.transportControls.play()
+        handler.postDelayed({ updateNowPlaying() }, 250L)
+    }
+
+    private fun showMediaQueueDialog() {
+        val ctrl = activeController ?: return
+        val queue = ctrl.queue
+        if (queue.isNullOrEmpty()) {
+            Toast.makeText(this, "या ॲपने Queue दिलेली नाही", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = queue.mapIndexed { idx, qi ->
+            val title = qi.description?.title?.toString().orEmpty().ifBlank { "Track ${idx + 1}" }
+            val sub = qi.description?.subtitle?.toString().orEmpty()
+            if (sub.isNotBlank()) "${idx + 1}. $title — $sub" else "${idx + 1}. $title"
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("पुढील गाणी (Queue)")
+            .setItems(labels) { _, which ->
+                val qid = queue.getOrNull(which)?.queueId ?: return@setItems
+                ctrl.transportControls.skipToQueueItem(qid)
+                handler.postDelayed({ updateNowPlaying() }, 300L)
+            }
+            .setNegativeButton("बंद करा", null)
+            .show()
+    }
+
+    // === v2.8: WISHES.JSON DATE-WISE HERO CARD + DETAILS POPUP + AUDIO ===
+    private fun loadWishes() {
+        if (!Prefs.getWishesEnabled(this)) {
+            wishSlide = null
+            showHeroSlide()
+            return
+        }
+        val urlStr = Prefs.getWishesUrl(this).trim()
+        if (urlStr.isBlank()) {
+            wishSlide = null
+            showHeroSlide()
+            return
+        }
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).format(Date())
+        Thread {
+            var found: WishSlide? = null
+            try {
+                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 6000
+                    readTimeout = 6000
+                }
+                if (conn.responseCode in 200..299) {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val arr = JSONArray(body)
+                    var defaultObj: org.json.JSONObject? = null
+                    var todayObj: org.json.JSONObject? = null
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val d = obj.optString("date", "").trim()
+                        if (d == today) {
+                            todayObj = obj
+                            break
+                        } else if (d.equals("default", ignoreCase = true)) {
+                            defaultObj = obj
+                        }
+                    }
+                    val chosen = todayObj ?: defaultObj
+                    if (chosen != null) {
+                        val title = chosen.optString("title", "").trim()
+                        if (title.isNotEmpty()) {
+                            found = WishSlide(
+                                badge = chosen.optString("badge", "शुभेच्छा").trim().ifEmpty { "शुभेच्छा" },
+                                title = title,
+                                subtitle = chosen.optString("subtitle", "").trim(),
+                                details = chosen.optString("details", "").trim(),
+                                imageUrl = chosen.optString("image", "").trim(),
+                                audioUrl = chosen.optString("audio", "").trim()
+                            )
+                        }
+                    }
+                }
+                conn.disconnect()
+            } catch (_: Exception) {
+            }
+            runOnUiThread {
+                val changed = wishSlide != found
+                wishSlide = found
+                if (changed) {
+                    heroIndex = 0
+                }
+                showHeroSlide()
+            }
+        }.start()
+    }
+
+    private fun stopWishAudio() {
+        try {
+            wishMediaPlayer?.let { mp ->
+                if (mp.isPlaying) mp.stop()
+                mp.reset()
+                mp.release()
+            }
+        } catch (_: Exception) {
+        }
+        wishMediaPlayer = null
+    }
+
+    private fun showWishDetailsDialog(wish: WishSlide) {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(18), dp(22), dp(16))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F20B1324"))
+                setStroke(dp(1), Color.parseColor("#F59E0B"))
+                cornerRadius = dp(16).toFloat()
+            }
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(12))
+        }
+        val tag = TextView(this).apply {
+            text = wish.badge
+            setTextColor(Color.WHITE)
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#D97706"))
+                cornerRadius = dp(6).toFloat()
+            }
+        }
+        val title = TextView(this).apply {
+            text = wish.title
+            setTextColor(Color.WHITE)
+            textSize = 17f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(12), 0, 0, 0)
+        }
+        header.addView(tag)
+        header.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        box.addView(header)
+
+        val scroll = ScrollView(this)
+        val bodyLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        if (wish.imageUrl.isNotBlank()) {
+            val iv = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(180)
+                ).apply { bottomMargin = dp(12) }
+            }
+            bodyLayout.addView(iv)
+            TmdbHelper.loadBitmap(wish.imageUrl) { bmp ->
+                runOnUiThread { if (bmp != null) iv.setImageBitmap(bmp) }
+            }
+        }
+
+        if (wish.subtitle.isNotBlank()) {
+            bodyLayout.addView(TextView(this).apply {
+                text = wish.subtitle
+                setTextColor(Color.parseColor("#FDE047"))
+                textSize = 15f
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(0, 0, 0, dp(8))
+            })
+        }
+
+        val detailText = wish.details.ifBlank { wish.subtitle.ifBlank { wish.title } }
+        bodyLayout.addView(TextView(this).apply {
+            text = detailText
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 14f
+            setLineSpacing(dp(4).toFloat(), 1f)
+            setPadding(0, dp(4), 0, dp(10))
+        })
+
+        scroll.addView(bodyLayout)
+        box.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(290)))
+
+        val footer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, dp(12), 0, 0)
+        }
+
+        if (wish.audioUrl.isNotBlank()) {
+            lateinit var btnAudio: TextView
+            btnAudio = makeSubtlePill("▶ ऐका (Play)") {
+                if (wishMediaPlayer?.isPlaying == true) {
+                    stopWishAudio()
+                    btnAudio.text = "▶ ऐका (Play)"
+                } else {
+                    stopWishAudio()
+                    btnAudio.text = "⏳ लोड..."
+                    Thread {
+                        try {
+                            val mp = MediaPlayer().apply {
+                                setAudioAttributes(
+                                    AudioAttributes.Builder()
+                                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                                        .build()
+                                )
+                                setDataSource(wish.audioUrl)
+                                setOnPreparedListener {
+                                    wishMediaPlayer = it
+                                    it.start()
+                                    runOnUiThread { btnAudio.text = "⏹ थांबवा (Stop)" }
+                                }
+                                setOnCompletionListener {
+                                    stopWishAudio()
+                                    runOnUiThread { btnAudio.text = "▶ ऐका (Play)" }
+                                }
+                                setOnErrorListener { _, _, _ ->
+                                    stopWishAudio()
+                                    runOnUiThread {
+                                        btnAudio.text = "▶ ऐका (Play)"
+                                        Toast.makeText(this@MainActivity, "ऑडिओ प्ले करता आला नाही", Toast.LENGTH_SHORT).show()
+                                    }
+                                    true
+                                }
+                                prepareAsync()
+                            }
+                            wishMediaPlayer = mp
+                        } catch (_: Exception) {
+                            stopWishAudio()
+                            runOnUiThread {
+                                btnAudio.text = "▶ ऐका (Play)"
+                                Toast.makeText(this@MainActivity, "ऑडिओ लिंक लोड झाली नाही", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }.start()
+                }
+            }
+            footer.addView(
+                btnAudio,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { marginEnd = dp(10) }
+            )
+        }
+
+        val btnClose = makeSubtlePill("बंद करा") {
+            dialog.dismiss()
+        }
+        footer.addView(btnClose)
+        box.addView(footer)
+
+        dialog.setOnDismissListener { stopWishAudio() }
+        dialog.setContentView(box)
+        dialog.window?.setLayout(dp(600), WindowManager.LayoutParams.WRAP_CONTENT)
+        dialog.show()
     }
 
     // === DYNAMIC NETWORK (RJ45 vs Wi-Fi) & VPN DETECTION ===
@@ -821,10 +1185,10 @@ class MainActivity : AppCompatActivity() {
                     typeface = Typeface.DEFAULT_BOLD
                 }
                 val s = TextView(this).apply {
-                   val cleanTitle = item.title.take(20).trim()
-                        val showSnip = item.snippet.isNotBlank() && !item.snippet.contains(cleanTitle, ignoreCase = true)
-                        text = if (showSnip) item.snippet else ""
-                        visibility = if (showSnip) View.VISIBLE else View.GONE
+                    val cleanTitle = item.title.take(20).trim()
+                    val showSnip = item.snippet.isNotBlank() && !item.snippet.contains(cleanTitle, ignoreCase = true)
+                    text = if (showSnip) item.snippet else ""
+                    visibility = if (showSnip) View.VISIBLE else View.GONE
                     setTextColor(Color.parseColor("#CBD5E1"))
                     textSize = 12f
                     setPadding(0, dp(4), 0, dp(4))
@@ -856,7 +1220,6 @@ class MainActivity : AppCompatActivity() {
         val btnClose = makeSubtlePill("बंद करा") {
             dialog.dismiss()
         }
-        (btnLive.layoutParams as? LinearLayout.LayoutParams)?.marginEnd = dp(10)
         footer.addView(btnLive, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) })
         footer.addView(btnClose)
         box.addView(footer)
@@ -929,7 +1292,6 @@ class MainActivity : AppCompatActivity() {
     private fun drawEthernetIcon(): Bitmap {
         val (bmp, c) = newIconCanvas()
         val p = strokePaint(Color.WHITE, 4.2f)
-        // RJ45 port outline
         val path = Path().apply {
             moveTo(14f, 12f)
             lineTo(50f, 12f)
@@ -942,7 +1304,6 @@ class MainActivity : AppCompatActivity() {
             close()
         }
         c.drawPath(path, p)
-        // Gold/white pins inside RJ45 port
         c.drawLine(23f, 18f, 23f, 28f, strokePaint(Color.WHITE, 3.2f))
         c.drawLine(29f, 18f, 29f, 28f, strokePaint(Color.WHITE, 3.2f))
         c.drawLine(35f, 18f, 35f, 28f, strokePaint(Color.WHITE, 3.2f))
@@ -963,7 +1324,6 @@ class MainActivity : AppCompatActivity() {
             close()
         }
         c.drawPath(path, p)
-        // Checkmark inside shield
         val chk = Path().apply {
             moveTo(22f, 32f)
             lineTo(29f, 39f)
@@ -994,7 +1354,6 @@ class MainActivity : AppCompatActivity() {
         c.drawRoundRect(RectF(8f, 16f, 56f, 46f), 6f, 6f, p)
         c.drawLine(22f, 52f, 42f, 52f, p)
         c.drawLine(32f, 46f, 32f, 52f, p)
-        // Small play triangle inside TV
         val tri = Path().apply {
             moveTo(28f, 25f)
             lineTo(28f, 37f)
@@ -1111,8 +1470,13 @@ class MainActivity : AppCompatActivity() {
                 if (title != mediaDismissedTrack) {
                     mediaDismissedTrack = ""
                     activeController = target
+                    val hasQueue = !target.queue.isNullOrEmpty()
+                    btnMediaQueue.visibility = if (hasQueue) View.VISIBLE else View.GONE
                     tvMediaTitle.text = title
-                    tvMediaSub.text = if (isPlaying) "Now Playing • $artist" else "Paused • $artist"
+                    if (!mediaLocked) {
+                        val qHint = if (hasQueue) " • Queue: ${target.queue?.size ?: 0}" else " • OK: रिमोट"
+                        tvMediaSub.text = (if (isPlaying) "Now Playing • $artist" else "Paused • $artist") + qHint
+                    }
                     btnMediaPlay.text = if (isPlaying) "⏸" else "▶"
                     mediaBar.visibility = View.VISIBLE
                     return
@@ -1122,14 +1486,16 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {
         }
         activeController = null
+        mediaLocked = false
+        btnMediaQueue.visibility = View.GONE
         mediaBar.visibility = View.INVISIBLE
     }
 
     private fun loadFeatured() {
         TmdbHelper.fetchFeatured(Prefs.getFilterLang(this)) { list ->
             runOnUiThread {
-                slides = list
-                heroIndex = 0
+                tmdbSlides = list
+                if (heroIndex >= totalSlideCount()) heroIndex = 0
                 showHeroSlide()
             }
         }
@@ -1163,22 +1529,44 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showHeroSlide() {
-        val item = slides.getOrNull(heroIndex) ?: return
-        tvHeroBadge.text = item.badge
-        tvHeroTitle.text = item.title
-        tvHeroSub.text = item.meta
-        tvHeroProvider.text = item.providerName
-       val reqIndex = heroIndex
+        val count = totalSlideCount()
+        if (count == 0) return
+        if (heroIndex >= count) heroIndex = 0
+
+        val wish = wishSlide
+        val reqIndex = heroIndex
         ivHeroBackdrop.setImageDrawable(null)
-        TmdbHelper.loadBitmap(item.backdropUrl) { bmp ->
-            runOnUiThread {
-                if (heroIndex != reqIndex) return@runOnUiThread
-                if (bmp != null) ivHeroBackdrop.setImageBitmap(bmp) else ivHeroBackdrop.setImageDrawable(null)
+
+        if (wish != null && heroIndex == 0) {
+            tvHeroBadge.text = wish.badge
+            tvHeroTitle.text = wish.title
+            tvHeroSub.text = wish.subtitle
+            tvHeroProvider.text = if (wish.audioUrl.isNotBlank()) "OK: वाचा / ऐका ▶" else "OK: सविस्तर वाचा"
+            if (wish.imageUrl.isNotBlank()) {
+                TmdbHelper.loadBitmap(wish.imageUrl) { bmp ->
+                    runOnUiThread {
+                        if (heroIndex != reqIndex) return@runOnUiThread
+                        if (bmp != null) ivHeroBackdrop.setImageBitmap(bmp)
+                    }
+                }
+            }
+        } else {
+            val tmdbIdx = if (wish != null) heroIndex - 1 else heroIndex
+            val item = tmdbSlides.getOrNull(tmdbIdx) ?: return
+            tvHeroBadge.text = item.badge
+            tvHeroTitle.text = item.title
+            tvHeroSub.text = item.meta
+            tvHeroProvider.text = item.providerName
+            TmdbHelper.loadBitmap(item.backdropUrl) { bmp ->
+                runOnUiThread {
+                    if (heroIndex != reqIndex) return@runOnUiThread
+                    if (bmp != null) ivHeroBackdrop.setImageBitmap(bmp) else ivHeroBackdrop.setImageDrawable(null)
+                }
             }
         }
 
         dotsRow.removeAllViews()
-        slides.indices.forEach { i ->
+        for (i in 0 until count) {
             val dot = View(this).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
@@ -1193,7 +1581,7 @@ class MainActivity : AppCompatActivity() {
     private fun loadAppsRow() {
         appsRow.removeAllViews()
         val pm = packageManager
-        val hidden = Prefs.getHiddenPackages(this)
+        val hidden = Prefs.getHiddenPackages(this) + Prefs.getHiddenSetV28(this)
         val order = Prefs.getAppOrder(this)
         val all = AppUtils.getInstalledLaunchableApps(this).filterNot { it.packageName in hidden }
         val sorted = all.sortedWith(compareBy<InstalledApp> {
@@ -1260,7 +1648,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     2 -> {
                         Prefs.hidePackage(this, pkg)
-                        Toast.makeText(this, "$label लपवले (Settings → Manage Hidden Apps)", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "$label लपवले (Settings → Hidden Apps)", Toast.LENGTH_SHORT).show()
                         loadAppsRow()
                     }
                 }
