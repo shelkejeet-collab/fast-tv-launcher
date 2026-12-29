@@ -1080,7 +1080,7 @@ private fun loadPlaylist(showGuideWhenReady: Boolean) {
             addState(intArrayOf(), normal)
         }
     }
-    }
+    
 
     private fun makeSideAction(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
         text = label
