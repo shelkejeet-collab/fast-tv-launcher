@@ -77,17 +77,19 @@ class IptvActivity : AppCompatActivity() {
         }
     }
 
-    private val tabs = listOf(
+   private val tabs = listOf(
         "Fav" to "★ Fav",
         "All" to "All",
+        "Custom" to "★ Custom",
         "Marathi" to "Marathi",
         "Hindi" to "Hindi",
-        "News" to "News",
         "Entertainment" to "Entertainment",
+        "Movies" to "Movies",
+        "News" to "News",
         "Sports" to "Sports",
-        "Movies" to "Movies"
+        "Music" to "Music",
+        "Info" to "Info"
     )
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -375,24 +377,38 @@ class IptvActivity : AppCompatActivity() {
         btnFavOsd.text = if (isFav) "★ Saved" else "☆ Fav"
     }
 
-    private fun loadPlaylist(showGuideWhenReady: Boolean) {
+private fun loadPlaylist(showGuideWhenReady: Boolean) {
         spinner.visibility = View.VISIBLE
         pool.execute {
-            val content = try {
+            val builtInContent = try {
+                WeatherNewsHelper.httpGet(Prefs.getM3uUrl(this), 15_000)
+            } catch (_: Exception) {
+                ""
+            }
+            val customContent = try {
                 val localUri = Prefs.getM3uLocalUri(this)
-                if (localUri.isNotEmpty()) {
-                    contentResolver.openInputStream(Uri.parse(localUri))?.bufferedReader()?.readText().orEmpty()
-                } else {
-                    WeatherNewsHelper.httpGet(Prefs.getM3uUrl(this), 15_000)
+                val customUrl = Prefs.getCustomM3uUrl(this)
+                when {
+                    localUri.isNotEmpty() ->
+                        contentResolver.openInputStream(Uri.parse(localUri))?.bufferedReader()?.readText().orEmpty()
+                    customUrl.isNotEmpty() ->
+                        WeatherNewsHelper.httpGet(customUrl, 15_000)
+                    else -> ""
                 }
             } catch (_: Exception) {
                 ""
             }
 
-            val parsed = if (content.isNotBlank()) M3uParser.parse(content) else emptyList()
+            val builtInList = if (builtInContent.isNotBlank()) M3uParser.parse(builtInContent, isCustom = false) else emptyList()
+            val customList = if (customContent.isNotBlank()) M3uParser.parse(customContent, isCustom = true) else emptyList()
+            val seen = HashSet<String>()
+            val merged = mutableListOf<ChannelItem>()
+            builtInList.forEach { if (seen.add(it.url)) merged.add(it) }
+            customList.forEach { if (seen.add(it.url)) merged.add(it) }
+
             runOnUiThread {
                 spinner.visibility = View.GONE
-                allChannels = applyCustomOrder(parsed)
+                allChannels = applyCustomOrder(merged)
 
                 activeTab = when {
                     forcedInitialTab != null -> forcedInitialTab!!
@@ -430,13 +446,18 @@ class IptvActivity : AppCompatActivity() {
 
     private fun filterByTab(tab: String): List<ChannelItem> {
         val favs = Prefs.getFavoriteUrls(this)
+        val added = Prefs.getCategoryAddedUrls(this, tab)
+        val removed = Prefs.getCategoryRemovedUrls(this, tab)
         val base = when (tab) {
             "Fav" -> allChannels.filter { favs.contains(it.url) }
             "All" -> allChannels
-            else -> allChannels.filter {
-                it.tags.any { t -> t.equals(tab, ignoreCase = true) } ||
-                    it.group.contains(tab, ignoreCase = true) ||
-                    it.name.contains(tab, ignoreCase = true)
+            "Custom" -> allChannels.filter { it.isCustom }
+            else -> allChannels.filter { ch ->
+                if (removed.contains(ch.url)) return@filter false
+                if (added.contains(ch.url)) return@filter true
+                ch.tags.any { t -> t.equals(tab, ignoreCase = true) } ||
+                    ch.group.contains(tab, ignoreCase = true) ||
+                    ch.name.contains(tab, ignoreCase = true)
             }
         }
         return if (searchQuery.isBlank()) base else base.filter {
@@ -546,7 +567,7 @@ class IptvActivity : AppCompatActivity() {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = makeChannelSelector(isPlaying, isMovingThis)
+                background = makeChannelSelector(isPlaying, isMovingThis, ch.isCustom)
                 setPadding(dp(10), dp(9), dp(10), dp(9))
                 isFocusable = true
                 isClickable = true
@@ -647,7 +668,8 @@ class IptvActivity : AppCompatActivity() {
         val isFav = Prefs.getFavoriteUrls(this).contains(ch.url)
         val items = arrayOf(
             "✥ Move Channel (टार्गेट येईपर्यंत वर/खाली हलवा)",
-            if (isFav) "☆ Favorites मधून काढा" else "★ Favorites मध्ये जोडा"
+            if (isFav) "☆ Favorites मधून काढा" else "★ Favorites मध्ये जोडा",
+            "⊞ कॅटेगरी Add / Remove (All मध्ये सेव्ह राहील)"
         )
         AlertDialog.Builder(this)
             .setTitle(ch.name)
@@ -668,7 +690,35 @@ class IptvActivity : AppCompatActivity() {
                         updateFavButtonLabel()
                         renderChannels()
                     }
+                    2 -> showCategoryManageDialog(ch)
                 }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showCategoryManageDialog(ch: ChannelItem) {
+        val editableCats = arrayOf("Marathi", "Hindi", "Entertainment", "Movies", "News", "Sports", "Music", "Info")
+        val checked = BooleanArray(editableCats.size) { i ->
+            val cat = editableCats[i]
+            val added = Prefs.getCategoryAddedUrls(this, cat).contains(ch.url)
+            val removed = Prefs.getCategoryRemovedUrls(this, cat).contains(ch.url)
+            (ch.tags.contains(cat) || added) && !removed
+        }
+        AlertDialog.Builder(this)
+            .setTitle("कॅटेगरी निवडा: ${ch.name}")
+            .setMultiChoiceItems(editableCats, checked) { _, which, isChecked ->
+                val cat = editableCats[which]
+                if (isChecked) {
+                    Prefs.addChannelToCategory(this, cat, ch.url)
+                } else {
+                    Prefs.removeChannelFromCategory(this, cat, ch.url)
+                }
+            }
+            .setPositiveButton("Save") { _, _ ->
+                focusChannelUrl = ch.url
+                renderChannels()
+                Toast.makeText(this, "कॅटेगरी अपडेट झाली (All मध्ये सुरक्षित आहे)", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Close", null)
             .show()
@@ -977,22 +1027,59 @@ class IptvActivity : AppCompatActivity() {
         }
     }
 
-    private fun makeChannelSelector(isPlaying: Boolean, isMoving: Boolean): StateListDrawable {
+    private fun makeChannelSelector(isPlaying: Boolean, isMoving: Boolean, isCustom: Boolean = false): StateListDrawable {
         val focused = GradientDrawable().apply {
             cornerRadius = dp(10).toFloat()
-            setColor(Color.parseColor(if (isMoving) "#1D4ED8" else "#2563EB"))
-            setStroke(dp(2), Color.parseColor(if (isMoving) "#FACC15" else "#BFDBFE"))
+            setColor(
+                Color.parseColor(
+                    when {
+                        isMoving -> "#1D4ED8"
+                        isCustom -> "#B45309"
+                        else -> "#2563EB"
+                    }
+                )
+            )
+            setStroke(
+                dp(2),
+                Color.parseColor(
+                    when {
+                        isMoving -> "#FACC15"
+                        isCustom -> "#FDE047"
+                        else -> "#BFDBFE"
+                    }
+                )
+            )
         }
         val normal = GradientDrawable().apply {
             cornerRadius = dp(10).toFloat()
-            setColor(Color.parseColor(if (isMoving) "#1D4ED8" else if (isPlaying) "#172554" else "#1E293B"))
-            setStroke(dp(1), Color.parseColor(if (isMoving) "#FACC15" else if (isPlaying) "#60A5FA" else "#334155"))
+            setColor(
+                Color.parseColor(
+                    when {
+                        isMoving -> "#1D4ED8"
+                        isPlaying -> "#172554"
+                        isCustom -> "#422F0A"
+                        else -> "#1E293B"
+                    }
+                )
+            )
+            setStroke(
+                dp(1),
+                Color.parseColor(
+                    when {
+                        isMoving -> "#FACC15"
+                        isPlaying -> "#60A5FA"
+                        isCustom -> "#F59E0B"
+                        else -> "#334155"
+                    }
+                )
+            )
         }
         return StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), focused)
             addState(intArrayOf(android.R.attr.state_selected), focused)
             addState(intArrayOf(), normal)
         }
+    }
     }
 
     private fun makeSideAction(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
