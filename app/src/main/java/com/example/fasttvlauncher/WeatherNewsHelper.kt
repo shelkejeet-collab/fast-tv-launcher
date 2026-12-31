@@ -177,5 +177,162 @@ object WeatherNewsHelper {
         } finally {
             conn.disconnect()
         }
+        // --- v2.9: All-City / Indian PIN / Global ZIP Search + Detailed Weather ---
+    data class CityResult(
+        val displayName: String,
+        val shortName: String,
+        val lat: Double,
+        val lon: Double
+    )
+
+    data class DetailedWeather(
+        val city: String,
+        val tempC: Int,
+        val feelsLikeC: Int,
+        val humidity: Int,
+        val windKmh: Int,
+        val minC: Int,
+        val maxC: Int,
+        val icon: String,
+        val desc: String
+    )
+
+    fun searchCitiesOrPin(rawQuery: String, cb: (List<CityResult>) -> Unit) {
+        val q = rawQuery.trim()
+        if (q.isEmpty()) {
+            cb(emptyList())
+            return
+        }
+        Thread {
+            val out = mutableListOf<CityResult>()
+            try {
+                if (Regex("^\\d{6}$").matches(q)) {
+                    // 1) Indian 6-digit PIN code via India Post API -> geocode via Open-Meteo
+                    val pinBody = httpGet("https://api.postalpincode.in/pincode/$q")
+                    val arr = org.json.JSONArray(pinBody)
+                    val poArr = arr.optJSONObject(0)?.optJSONArray("PostOffice")
+                    if (poArr != null && poArr.length() > 0) {
+                        val po = poArr.optJSONObject(0)
+                        val poName = po?.optString("Name", "") ?: ""
+                        val block = po?.optString("Block", "") ?: ""
+                        val dist = po?.optString("District", "") ?: ""
+                        val state = po?.optString("State", "") ?: ""
+                        val lookup = when {
+                            block.isNotBlank() && !block.equals("NA", true) -> block
+                            dist.isNotBlank() -> dist
+                            else -> poName
+                        }
+                        val found = geocodeOpenMeteo(lookup, 3)
+                            .ifEmpty { geocodeOpenMeteo(dist, 3) }
+                        if (found.isNotEmpty()) {
+                            val first = found.first()
+                            val label = listOf(poName, dist, state).filter { it.isNotBlank() }.joinToString(", ")
+                            out.add(CityResult("$label ($q)", poName.ifBlank { first.shortName }, first.lat, first.lon))
+                        }
+                    }
+                }
+
+                // 2) Global ZIP/postal code fallback via Nominatim
+                if (out.isEmpty() && q.any { it.isDigit() } && q.length in 3..10) {
+                    val enc = java.net.URLEncoder.encode(q, "UTF-8")
+                    val body = httpGet("https://nominatim.openstreetmap.org/search?postalcode=$enc&format=json&limit=5")
+                    val arr = org.json.JSONArray(body)
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val disp = o.optString("display_name", "")
+                        val lat = o.optString("lat").toDoubleOrNull() ?: continue
+                        val lon = o.optString("lon").toDoubleOrNull() ?: continue
+                        val short = disp.substringBefore(",").trim().ifBlank { q }
+                        out.add(CityResult(disp, short, lat, lon))
+                    }
+                }
+
+                // 3) Standard city / town / village name search via Open-Meteo
+                if (out.isEmpty()) {
+                    out.addAll(geocodeOpenMeteo(q, 8))
+                }
+            } catch (_: Exception) {}
+            cb(out)
+        }.start()
     }
+
+    private fun geocodeOpenMeteo(name: String, count: Int): List<CityResult> {
+        val out = mutableListOf<CityResult>()
+        if (name.isBlank()) return out
+        return try {
+            val enc = java.net.URLEncoder.encode(name, "UTF-8")
+            val body = httpGet("https://geocoding-api.open-meteo.com/v1/search?name=$enc&count=$count&language=en&format=json")
+            val results = org.json.JSONObject(body).optJSONArray("results") ?: return out
+            for (i in 0 until results.length()) {
+                val o = results.optJSONObject(i) ?: continue
+                val n = o.optString("name", "")
+                val a1 = o.optString("admin1", "")
+                val c = o.optString("country", "")
+                val lat = o.optDouble("latitude", Double.NaN)
+                val lon = o.optDouble("longitude", Double.NaN)
+                if (n.isBlank() || lat.isNaN() || lon.isNaN()) continue
+                val disp = listOf(n, a1, c).filter { it.isNotBlank() }.joinToString(", ")
+                out.add(CityResult(disp, n, lat, lon))
+            }
+            out
+        } catch (_: Exception) {
+            out
+        }
+    }
+
+    fun fetchDetailedWeather(
+        cityName: String,
+        lat: Double,
+        lon: Double,
+        lang: String,
+        cb: (DetailedWeather?) -> Unit
+    ) {
+        Thread {
+            val result = try {
+                val url = "https://api.open-meteo.com/v1/forecast" +
+                    "?latitude=$lat&longitude=$lon" +
+                    "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m" +
+                    "&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1"
+                val obj = org.json.JSONObject(httpGet(url))
+                val cur = obj.optJSONObject("current") ?: return@Thread cb(null)
+                val daily = obj.optJSONObject("daily")
+                val code = cur.optInt("weather_code", 0)
+                val (ico, d) = wmoIconDesc(code, lang)
+                DetailedWeather(
+                    city = cityName,
+                    tempC = Math.round(cur.optDouble("temperature_2m", 0.0)).toInt(),
+                    feelsLikeC = Math.round(cur.optDouble("apparent_temperature", 0.0)).toInt(),
+                    humidity = cur.optInt("relative_humidity_2m", 0),
+                    windKmh = Math.round(cur.optDouble("wind_speed_10m", 0.0)).toInt(),
+                    minC = Math.round(daily?.optJSONArray("temperature_2m_min")?.optDouble(0, 0.0) ?: 0.0).toInt(),
+                    maxC = Math.round(daily?.optJSONArray("temperature_2m_max")?.optDouble(0, 0.0) ?: 0.0).toInt(),
+                    icon = ico,
+                    desc = d
+                )
+            } catch (_: Exception) {
+                null
+            }
+            cb(result)
+        }.start()
+    }
+
+    private fun wmoIconDesc(code: Int, lang: String): Pair<String, String> {
+        fun pick(mr: String, hi: String, en: String) = when (lang) {
+            AppLang.HI -> hi
+            AppLang.EN -> en
+            else -> mr
+        }
+        return when (code) {
+            0 -> "☀️" to pick("स्वच्छ आकाश", "साफ आसमान", "Clear Sky")
+            1, 2 -> "🌤️" to pick("अंशतः ढगाळ", "आंशिक बादल", "Partly Cloudy")
+            3 -> "☁️" to pick("ढगाळ वातावरण", "घने बादल", "Overcast")
+            45, 48 -> "🌫️" to pick("धुके", "कोहरा", "Foggy")
+            51, 53, 55, 61, 63, 65, 80, 81, 82 -> "🌧️" to pick("पाऊस", "बारिश", "Rain")
+            71, 73, 75, 85, 86 -> "❄️" to pick("हिमवर्षाव", "बर्फबारी", "Snow")
+            95, 96, 99 -> "⛈️" to pick("वादळी पाऊस", "आंधी-तूफान", "Thunderstorm")
+            else -> "🌡️" to pick("सामान्य", "सामान्य", "Normal")
+        }
+    }
+   
+   
 }
