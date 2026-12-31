@@ -159,6 +159,9 @@ class SettingsActivity : AppCompatActivity() {
         contentBox.addView(sectionLabel("ADD-ONS & SYSTEM"))
         contentBox.addView(makeMenuCard("⊞  Plugins / Add-ons", "भविष्यातील Add-on ॲप्स आपोआप इथे दिसतील") { showPluginsMenu() })
         contentBox.addView(makeMenuCard("⚙  System", "Default Launcher व Android Settings") { showSystemMenu() })
+        contentBox.addView(makeMenuCard("🌐  ${AppLang.t(this, "app_language")}", AppLang.label(AppLang.get(this))) { showLanguageDialog() })
+        contentBox.addView(makeMenuCard("🎮  ${AppLang.t(this, "remote_mapping")}", "HOME + 4 Hotkeys") { showRemoteMappingDialog() })
+        contentBox.addView(makeMenuCard("☁  ${AppLang.t(this, "weather")} / Overlay", "Time, Date, City, Weather") { showDisplayTogglesDialog() })
         focusFirst()
     }
 
@@ -482,4 +485,5 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+    
 }
