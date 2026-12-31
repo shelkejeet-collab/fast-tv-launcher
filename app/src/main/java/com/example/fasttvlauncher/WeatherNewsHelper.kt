@@ -177,6 +177,7 @@ object WeatherNewsHelper {
         } finally {
             conn.disconnect()
         }
+        }
         // --- v2.9: All-City / Indian PIN / Global ZIP Search + Detailed Weather ---
     data class CityResult(
         val displayName: String,
