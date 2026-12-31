@@ -690,7 +690,17 @@ class SettingsActivity : AppCompatActivity() {
                 "Fast TV Launcher" to packageName,
                 AppLang.t(this, "live_tv") to "__LIVE_TV__"
             )
-            AppUtils.getInstalledTvAndApps(this).forEach { apps.add(it.label to it.packageName) }
+            val pm = packageManager
+            val qIntent = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+            val tvIntent = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LEANBACK_LAUNCHER)
+            val foundMap = LinkedHashMap<String, String>()
+            (pm.queryIntentActivities(tvIntent, 0) + pm.queryIntentActivities(qIntent, 0)).forEach { ri ->
+                val pkg = ri.activityInfo.packageName
+                if (pkg != packageName && !foundMap.containsKey(pkg)) {
+                    foundMap[pkg] = ri.loadLabel(pm)?.toString().orEmpty().ifBlank { pkg }
+                }
+            }
+            foundMap.entries.sortedBy { it.value.lowercase() }.forEach { (pkg, lbl) -> apps.add(lbl to pkg) }
             val labels = apps.map { it.first }.toTypedArray()
             android.app.AlertDialog.Builder(this)
                 .setTitle(AppLang.t(this, "select_app"))
