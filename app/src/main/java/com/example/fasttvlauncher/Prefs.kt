@@ -180,4 +180,91 @@ fun getShowClock(ctx: Context): Boolean = sp(ctx).getBoolean("show_clock", true)
             .putStringSet(keyCatRem(cat), HashSet(remSet))
             .commit()
     }
+    // --- v2.9: Home vs Overlay Display Toggles (Time / Date / City / Weather) ---
+    fun isHomeShowTime(ctx: Context): Boolean = sp(ctx).getBoolean("home_show_time", true)
+    fun setHomeShowTime(ctx: Context, v: Boolean) { sp(ctx).edit().putBoolean("home_show_time", v).commit() }
+
+    fun isHomeShowDate(ctx: Context): Boolean = sp(ctx).getBoolean("home_show_date", true)
+    fun setHomeShowDate(ctx: Context, v: Boolean) { sp(ctx).edit().putBoolean("home_show_date", v).commit() }
+
+    fun isHomeShowCity(ctx: Context): Boolean = sp(ctx).getBoolean("home_show_city", true)
+    fun setHomeShowCity(ctx: Context, v: Boolean) { sp(ctx).edit().putBoolean("home_show_city", v).commit() }
+
+    fun isHomeShowWeather(ctx: Context): Boolean = sp(ctx).getBoolean("home_show_weather", true)
+    fun setHomeShowWeather(ctx: Context, v: Boolean) { sp(ctx).edit().putBoolean("home_show_weather", v).commit() }
+
+    fun isOverlayShowTime(ctx: Context): Boolean = sp(ctx).getBoolean("ov_show_time", true)
+    fun setOverlayShowTime(ctx: Context, v: Boolean) { sp(ctx).edit().putBoolean("ov_show_time", v).commit() }
+
+    fun isOverlayShowDate(ctx: Context): Boolean = sp(ctx).getBoolean("ov_show_date", true)
+    fun setOverlayShowDate(ctx: Context, v: Boolean) { sp(ctx).edit().putBoolean("ov_show_date", v).commit() }
+
+    fun isOverlayShowCity(ctx: Context): Boolean = sp(ctx).getBoolean("ov_show_city", false)
+    fun setOverlayShowCity(ctx: Context, v: Boolean) { sp(ctx).edit().putBoolean("ov_show_city", v).commit() }
+
+    fun isOverlayShowWeather(ctx: Context): Boolean = sp(ctx).getBoolean("ov_show_weather", true)
+    fun setOverlayShowWeather(ctx: Context, v: Boolean) { sp(ctx).edit().putBoolean("ov_show_weather", v).commit() }
+
+    fun isHideCityName(ctx: Context): Boolean = sp(ctx).getBoolean("hide_city_name", false)
+    fun setHideCityName(ctx: Context, v: Boolean) { sp(ctx).edit().putBoolean("hide_city_name", v).commit() }
+
+    // --- v2.9: Weather Location (City Name or PIN / ZIP Search) ---
+    fun getWeatherCityName(ctx: Context): String = sp(ctx).getString("w_city_name", "Shevgaon") ?: "Shevgaon"
+    fun getWeatherLat(ctx: Context): Double = sp(ctx).getString("w_city_lat", "19.3497")?.toDoubleOrNull() ?: 19.3497
+    fun getWeatherLon(ctx: Context): Double = sp(ctx).getString("w_city_lon", "75.2179")?.toDoubleOrNull() ?: 75.2179
+    fun setWeatherLocation(ctx: Context, name: String, lat: Double, lon: Double) {
+        sp(ctx).edit()
+            .putString("w_city_name", name)
+            .putString("w_city_lat", lat.toString())
+            .putString("w_city_lon", lon.toString())
+            .commit()
+    }
+
+    // --- v2.9: Media Queue Pin / Stick Favorite Songs ---
+    fun getPinnedTracks(ctx: Context): Set<String> =
+        sp(ctx).getStringSet("pinned_tracks", emptySet())?.toSet() ?: emptySet()
+
+    fun togglePinnedTrack(ctx: Context, trackKey: String): Boolean {
+        val next = getPinnedTracks(ctx).toMutableSet()
+        val nowPinned = if (next.contains(trackKey)) {
+            next.remove(trackKey); false
+        } else {
+            next.add(trackKey); true
+        }
+        sp(ctx).edit().putStringSet("pinned_tracks", HashSet(next)).commit()
+        return nowPinned
+    }
+
+    fun isPinnedOnlyMode(ctx: Context): Boolean = sp(ctx).getBoolean("pinned_only_mode", false)
+    fun setPinnedOnlyMode(ctx: Context, v: Boolean) { sp(ctx).edit().putBoolean("pinned_only_mode", v).commit() }
+
+    // --- v2.9: Remote Mapping (HOME + 4 Hotkeys via AccessibilityService) ---
+    fun isRemoteHomeOverride(ctx: Context): Boolean = sp(ctx).getBoolean("rm_home_override", false)
+    fun setRemoteHomeOverride(ctx: Context, v: Boolean) { sp(ctx).edit().putBoolean("rm_home_override", v).commit() }
+
+    fun getHotkeyKeyCode(ctx: Context, slot: Int): Int = sp(ctx).getInt("rm_hk_kc_$slot", 0)
+    fun getHotkeyScanCode(ctx: Context, slot: Int): Int = sp(ctx).getInt("rm_hk_sc_$slot", 0)
+    fun getHotkeyPkg(ctx: Context, slot: Int): String = sp(ctx).getString("rm_hk_pkg_$slot", "") ?: ""
+
+    fun setHotkeyKey(ctx: Context, slot: Int, keyCode: Int, scanCode: Int) {
+        sp(ctx).edit()
+            .putInt("rm_hk_kc_$slot", keyCode)
+            .putInt("rm_hk_sc_$slot", scanCode)
+            .commit()
+    }
+
+    fun setHotkeyPkg(ctx: Context, slot: Int, pkg: String) {
+        sp(ctx).edit().putString("rm_hk_pkg_$slot", pkg).commit()
+    }
+
+    fun clearHotkey(ctx: Context, slot: Int) {
+        sp(ctx).edit()
+            .remove("rm_hk_kc_$slot")
+            .remove("rm_hk_sc_$slot")
+            .remove("rm_hk_pkg_$slot")
+            .commit()
+    }
+
+    fun getLearningSlot(ctx: Context): Int = sp(ctx).getInt("rm_learn_slot", 0)
+    fun setLearningSlot(ctx: Context, slot: Int) { sp(ctx).edit().putInt("rm_learn_slot", slot).commit() }
     }
