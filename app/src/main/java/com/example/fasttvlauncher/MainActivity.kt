@@ -334,7 +334,7 @@ class MainActivity : AppCompatActivity() {
         val btnMediaPrev = makeTinyCtl("⏮") { activeController?.transportControls?.skipToPrevious() }
         btnMediaPlay = makeTinyCtl("⏸") { toggleActiveMediaPlayback() }
         val btnMediaNext = makeTinyCtl("⏭") { activeController?.transportControls?.skipToNext() }
-        btnMediaQueue = makeTinyCtl("≡") { showMediaQueueDialog() }.apply {
+       btnMediaQueue = makeTinyCtl("▾") { showMediaQueueDialog() }.apply {
             visibility = View.GONE
         }
        val btnMediaClose = makeTinyCtl("✕") {
@@ -374,13 +374,25 @@ class MainActivity : AppCompatActivity() {
             setShadowLayer(4f, 0f, 1f, Color.BLACK)
         }
         tvWeather = TextView(this).apply {
-            setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 13f
-            isSingleLine = true
-            text = "⛅ --°C  Shevgaon"
-            setPadding(dp(14), 0, 0, 0)
-            setShadowLayer(4f, 0f, 1f, Color.BLACK)
-        }
+         setTextColor(Color.parseColor("#E2E8F0"))
+         textSize = 14f
+         typeface = Typeface.DEFAULT_BOLD
+         text = "🌤 --°C"
+         setPadding(dp(10), dp(4), dp(8), dp(4))
+         setShadowLayer(4f, 0f, 1f, Color.BLACK)
+         isFocusable = true
+         isClickable = true
+         setOnClickListener { showWeatherPopup() }
+         setOnFocusChangeListener { v, has ->
+             v.background = if (has) {
+                 GradientDrawable().apply {
+                     setColor(Color.parseColor("#3338BDF8"))
+                     setStroke(dp(1), Color.parseColor("#38BDF8"))
+                     cornerRadius = dp(10).toFloat()
+                 }
+             } else null
+         }
+     }
         topBar.addView(tvClock)
         topBar.addView(tvWeather)
         root.addView(topBar)
@@ -685,165 +697,428 @@ class MainActivity : AppCompatActivity() {
         if (playing) ctrl.transportControls.pause() else ctrl.transportControls.play()
         handler.postDelayed({ updateNowPlaying() }, 250L)
     }
-
-    private fun showMediaQueueDialog() {
+private fun showMediaQueueDialog() {
         val ctrl = activeController ?: return
         val queue = ctrl.queue
         if (queue.isNullOrEmpty()) {
-            Toast.makeText(this, "या ॲपने Queue दिलेली नाही", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, AppLang.t(this, "no_queue"), Toast.LENGTH_SHORT).show()
             return
         }
 
-        val activeQueueId = ctrl.playbackState?.activeQueueItemId ?: -1L
-        val currentTitle = tvMediaTitle.text?.toString().orEmpty()
+        val loc = IntArray(2)
+        mediaBar.getLocationOnScreen(loc)
+        val barWidth = mediaBar.width.takeIf { it > dp(220) } ?: dp(460)
+
+        var activeQueueId = ctrl.playbackState?.activeQueueItemId ?: -1L
+        var pinnedOnly = Prefs.isPinnedOnlyMode(this)
+        var autoHideRef: Runnable? = null
 
         val dialog = Dialog(this)
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setDimAmount(0f)
+            val lp = attributes
+            lp.gravity = android.view.Gravity.TOP or android.view.Gravity.START
+            lp.x = loc[0]
+            lp.y = loc[1] + mediaBar.height - dp(2)
+            lp.width = barWidth
+            attributes = lp
+        }
 
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#F50F241D"))
                 setStroke(dp(2), Color.parseColor("#22C55E"))
-                cornerRadius = dp(14).toFloat()
+                cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, dp(14).toFloat(), dp(14).toFloat(), dp(14).toFloat(), dp(14).toFloat())
             }
+        }
+
+        val resetAutoHide: () -> Unit = {
+            autoHideRef?.let { handler.removeCallbacks(it) }
+            val r = Runnable {
+                try {
+                    if (dialog.isShowing) {
+                        box.animate().alpha(0f).setDuration(350L).withEndAction {
+                            try { dialog.dismiss() } catch (_: Exception) {}
+                        }.start()
+                    }
+                } catch (_: Exception) {}
+            }
+            autoHideRef = r
+            handler.postDelayed(r, 11_000L)
         }
 
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
             setPadding(dp(4), 0, dp(4), dp(8))
         }
-        val hdrTitle = TextView(this).apply {
-            text = "♪ पुढील गाणी (Queue • ${queue.size})"
+        val titleTv = TextView(this).apply {
+            text = "${AppLang.t(this, "queue_title")} (${queue.size})"
             setTextColor(Color.parseColor("#86EFAC"))
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val hdrHint = TextView(this).apply {
-            text = "OK: वाजवा  •  BACK: बंद"
-            setTextColor(Color.parseColor("#94A3B8"))
-            textSize = 11f
+        val pinToggleTv = TextView(this).apply {
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            isFocusable = true
+            isClickable = true
         }
-        header.addView(hdrTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        header.addView(hdrHint)
+        header.addView(titleTv)
+        header.addView(pinToggleTv)
         box.addView(header)
 
-        val scroll = ScrollView(this)
+        val scroll = android.widget.ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(230))
+        }
         val listLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-
-        var focusTarget: View? = null
-        queue.forEachIndexed { idx, qi ->
-            val title = qi.description?.title?.toString().orEmpty().ifBlank { "Track ${idx + 1}" }
-            val sub = qi.description?.subtitle?.toString().orEmpty()
-            val isCurrent = (activeQueueId != -1L && qi.queueId == activeQueueId) ||
-                (activeQueueId == -1L && currentTitle.isNotBlank() && title.contains(currentTitle.take(18), ignoreCase = true))
-
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                isFocusable = true
-                isClickable = true
-                setPadding(dp(12), dp(9), dp(12), dp(9))
-                background = StateListDrawable().apply {
-                    addState(
-                        intArrayOf(android.R.attr.state_focused),
-                        GradientDrawable().apply {
-                            setColor(Color.parseColor("#1D4E38"))
-                            setStroke(dp(2), Color.parseColor("#4ADE80"))
-                            cornerRadius = dp(10).toFloat()
-                        }
-                    )
-                    addState(
-                        intArrayOf(),
-                        GradientDrawable().apply {
-                            setColor(Color.parseColor(if (isCurrent) "#163829" else "#12201C"))
-                            setStroke(dp(1), Color.parseColor(if (isCurrent) "#22C55E" else "#234237"))
-                            cornerRadius = dp(10).toFloat()
-                        }
-                    )
-                }
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(6) }
-                setOnClickListener {
-                    ctrl.transportControls.skipToQueueItem(qi.queueId)
-                    dialog.dismiss()
-                    handler.postDelayed({ updateNowPlaying() }, 300L)
-                }
-            }
-
-            val badge = TextView(this).apply {
-                text = if (isCurrent) "▶" else "${idx + 1}"
-                setTextColor(if (isCurrent) Color.parseColor("#4ADE80") else Color.parseColor("#94A3B8"))
-                textSize = 13f
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(dp(28), LinearLayout.LayoutParams.WRAP_CONTENT)
-            }
-
-            val textCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(6), 0, 0, 0)
-            }
-            val tvTitle = TextView(this).apply {
-                text = title
-                setTextColor(if (isCurrent) Color.parseColor("#DCFCE7") else Color.WHITE)
-                textSize = 13f
-                typeface = if (isCurrent) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                maxLines = 2
-                ellipsize = TextUtils.TruncateAt.END
-            }
-            textCol.addView(tvTitle)
-            if (sub.isNotBlank()) {
-                textCol.addView(TextView(this).apply {
-                    text = sub
-                    setTextColor(Color.parseColor("#94A3B8"))
-                    textSize = 11f
-                    isSingleLine = true
-                    ellipsize = TextUtils.TruncateAt.END
-                })
-            }
-
-            row.addView(badge)
-            row.addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            listLayout.addView(row)
-            if (isCurrent || (focusTarget == null && idx == 0)) {
-                focusTarget = row
-            }
-        }
-
         scroll.addView(listLayout)
-        box.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(260)))
+        box.addView(scroll)
 
-        val footer = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
-            setPadding(0, dp(8), 0, 0)
+        fun styleToggle() {
+            pinToggleTv.text = if (pinnedOnly) AppLang.t(this, "pinned_only") else AppLang.t(this, "all_songs")
+            pinToggleTv.setTextColor(if (pinnedOnly) Color.parseColor("#FEF08A") else Color.parseColor("#CBD5E1"))
+            pinToggleTv.background = GradientDrawable().apply {
+                setColor(if (pinnedOnly) Color.parseColor("#422F0A") else Color.parseColor("#22FFFFFF"))
+                setStroke(dp(1), if (pinnedOnly) Color.parseColor("#F59E0B") else Color.parseColor("#44FFFFFF"))
+                cornerRadius = dp(8).toFloat()
+            }
         }
-        val btnClose = makeSubtlePill("बंद करा") { dialog.dismiss() }
-        footer.addView(btnClose)
-        box.addView(footer)
 
+        lateinit var renderRows: () -> Unit
+        renderRows = {
+            styleToggle()
+            listLayout.removeAllViews()
+            val pinned = Prefs.getPinnedTracks(this)
+            val rows = queue.mapIndexed { idx, qi ->
+                val t = qi.description?.title?.toString().orEmpty().ifBlank { "Track ${idx + 1}" }
+                val key = "${ctrl.packageName}|$t"
+                Triple(idx, qi, key)
+            }.let { all ->
+                val filtered = if (pinnedOnly) all.filter { pinned.contains(it.third) } else all
+                filtered.sortedByDescending { if (pinned.contains(it.third)) 1 else 0 }
+            }
+
+            rows.forEach { (idx, qi, key) ->
+                val isPin = pinned.contains(key)
+                val isPlaying = qi.queueId == activeQueueId
+                val t = qi.description?.title?.toString().orEmpty().ifBlank { "Track ${idx + 1}" }
+                val prefix = buildString {
+                    if (isPlaying) append("▶ ")
+                    if (isPin) append("★ ")
+                    append("${idx + 1}. ")
+                }
+                val rowTv = TextView(this).apply {
+                    text = "$prefix$t"
+                    setTextColor(if (isPlaying) Color.parseColor("#4ADE80") else if (isPin) Color.parseColor("#FDE047") else Color.WHITE)
+                    textSize = 13f
+                    isSingleLine = true
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    isFocusable = true
+                    isClickable = true
+                    setOnFocusChangeListener { v, has ->
+                        if (has) resetAutoHide()
+                        v.background = GradientDrawable().apply {
+                            setColor(if (has) Color.parseColor("#3322C55E") else if (isPlaying) Color.parseColor("#22166534") else Color.TRANSPARENT)
+                            if (has) setStroke(dp(1), Color.parseColor("#4ADE80"))
+                            cornerRadius = dp(8).toFloat()
+                        }
+                    }
+                    setOnClickListener {
+                        activeQueueId = qi.queueId
+                        ctrl.transportControls.skipToQueueItem(qi.queueId)
+                        renderRows()
+                        resetAutoHide()
+                        handler.postDelayed({ updateNowPlaying() }, 400L)
+                    }
+                    setOnLongClickListener {
+                        val nowPin = Prefs.togglePinnedTrack(this@MainActivity, key)
+                        Toast.makeText(
+                            this@MainActivity,
+                            if (nowPin) "★ ${AppLang.t(this@MainActivity, "pin_song")}" else AppLang.t(this@MainActivity, "unpin_song"),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        renderRows()
+                        resetAutoHide()
+                        true
+                    }
+                }
+                listLayout.addView(rowTv)
+            }
+        }
+
+        pinToggleTv.setOnClickListener {
+            pinnedOnly = !pinnedOnly
+            Prefs.setPinnedOnlyMode(this, pinnedOnly)
+            renderRows()
+            resetAutoHide()
+        }
+
+        dialog.setOnKeyListener { _, _, ev ->
+            if (ev.action == KeyEvent.ACTION_DOWN) resetAutoHide()
+            false
+        }
+        dialog.setOnDismissListener {
+            autoHideRef?.let { handler.removeCallbacks(it) }
+            btnMediaQueue.text = "▾"
+        }
+
+        btnMediaQueue.text = "▴"
+        renderRows()
         dialog.setContentView(box)
-        dialog.window?.apply {
-            setDimAmount(0.25f)
-            setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL)
-            val loc = IntArray(2)
-            mediaBar.getLocationOnScreen(loc)
-            val lp = attributes
-            lp.y = (loc[1] + mediaBar.height + dp(2)).coerceAtLeast(dp(56))
-            lp.width = mediaBar.width.coerceAtLeast(dp(460))
-            lp.height = WindowManager.LayoutParams.WRAP_CONTENT
-            attributes = lp
-        }
         dialog.show()
-        focusTarget?.requestFocus()
+        resetAutoHide()
+    }
+
+    private fun showNoInternetDialog(onRetry: (() -> Unit)? = null) {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(18), dp(22), dp(18))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F20E1F3A"))
+                setStroke(dp(2), Color.parseColor("#38BDF8"))
+                cornerRadius = dp(16).toFloat()
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(420), LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        val h = TextView(this).apply {
+            text = "⚠ ${AppLang.t(this, "no_internet_title")}"
+            setTextColor(Color.parseColor("#FDE047"))
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val m = TextView(this).apply {
+            text = AppLang.t(this, "no_internet_msg")
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 14f
+            setPadding(0, dp(8), 0, dp(16))
+        }
+        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun makeBtn(label: String, onClick: () -> Unit) = TextView(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            isFocusable = true
+            isClickable = true
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#2238BDF8"))
+                setStroke(dp(1), Color.parseColor("#38BDF8"))
+                cornerRadius = dp(10).toFloat()
+            }
+            setOnFocusChangeListener { v, has ->
+                (v.background as? GradientDrawable)?.setColor(Color.parseColor(if (has) "#0284C7" else "#2238BDF8"))
+            }
+            setOnClickListener { onClick() }
+        }
+        val bNet = makeBtn(AppLang.t(this, "network_settings")) {
+            dialog.dismiss()
+            try { startActivity(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)) } catch (_: Exception) {}
+        }
+        val bRetry = makeBtn(AppLang.t(this, "retry")) {
+            dialog.dismiss()
+            onRetry?.invoke()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                leftMargin = dp(10)
+            }
+        }
+        btnRow.addView(bNet)
+        btnRow.addView(bRetry)
+        card.addView(h)
+        card.addView(m)
+        card.addView(btnRow)
+        dialog.setContentView(card)
+        dialog.show()
+    }
+
+    private fun showWeatherPopup() {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(18), dp(22), dp(18))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F20E1F3A"))
+                setStroke(dp(2), Color.parseColor("#38BDF8"))
+                cornerRadius = dp(16).toFloat()
+            }
+        }
+        val titleTv = TextView(this).apply {
+            text = "${AppLang.t(this, "weather_details")} • ${Prefs.getWeatherCityName(this@MainActivity)}"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val bodyTv = TextView(this).apply {
+            text = AppLang.t(this, "searching")
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            setPadding(0, dp(10), 0, dp(14))
+        }
+        val searchBtn = TextView(this).apply {
+            text = "🔍 ${AppLang.t(this, "search_city_pin")}"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            isFocusable = true
+            isClickable = true
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#2238BDF8"))
+                setStroke(dp(1), Color.parseColor("#38BDF8"))
+                cornerRadius = dp(10).toFloat()
+            }
+            setOnFocusChangeListener { v, has ->
+                (v.background as? GradientDrawable)?.setColor(Color.parseColor(if (has) "#0284C7" else "#2238BDF8"))
+            }
+            setOnClickListener {
+                dialog.dismiss()
+                showCityPinSearchDialog()
+            }
+        }
+
+        card.addView(titleTv)
+        card.addView(bodyTv)
+        card.addView(searchBtn)
+        dialog.setContentView(card)
+        dialog.show()
+
+        if (!AppLang.isOnline(this)) {
+            bodyTv.text = "${AppLang.t(this, "no_internet_title")} — ${AppLang.t(this, "no_internet_msg")}"
+            return
+        }
+
+        WeatherNewsHelper.fetchDetailedWeather(
+            Prefs.getWeatherCityName(this),
+            Prefs.getWeatherLat(this),
+            Prefs.getWeatherLon(this),
+            AppLang.get(this)
+        ) { w ->
+            runOnUiThread {
+                if (w == null) {
+                    bodyTv.text = AppLang.t(this, "city_not_found")
+                } else {
+                    bodyTv.text = buildString {
+                        append("${w.icon}  ${w.tempC}°C  (${w.desc})\n\n")
+                        append("${AppLang.t(this@MainActivity, "feels_like")}: ${w.feelsLikeC}°C\n")
+                        append("${AppLang.t(this@MainActivity, "min_max")}: ${w.minC}°C / ${w.maxC}°C\n")
+                        append("${AppLang.t(this@MainActivity, "humidity")}: ${w.humidity}%\n")
+                        append("${AppLang.t(this@MainActivity, "wind")}: ${w.windKmh} km/h")
+                    }
+                    val hideCity = Prefs.isHideCityName(this@MainActivity)
+                    tvWeather.text = if (hideCity) "${w.icon} ${w.tempC}°C" else "${w.icon} ${w.tempC}°C ${w.city}"
+                }
+            }
+        }
+    }
+
+    private fun showCityPinSearchDialog() {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F20E1F3A"))
+                setStroke(dp(2), Color.parseColor("#38BDF8"))
+                cornerRadius = dp(16).toFloat()
+            }
+        }
+        val input = android.widget.EditText(this).apply {
+            hint = AppLang.t(this, "search_city_pin")
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            isSingleLine = true
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1E293B"))
+                setStroke(dp(1), Color.parseColor("#38BDF8"))
+                cornerRadius = dp(10).toFloat()
+            }
+        }
+        val resultsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val btnSearch = TextView(this).apply {
+            text = "🔍 ${AppLang.t(this, "search")}"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            isFocusable = true
+            isClickable = true
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0284C7"))
+                cornerRadius = dp(10).toFloat()
+            }
+            setOnClickListener {
+                val q = input.text.toString().trim()
+                if (q.isEmpty()) return@setOnClickListener
+                resultsBox.removeAllViews()
+                resultsBox.addView(TextView(this@MainActivity).apply {
+                    text = AppLang.t(this@MainActivity, "searching")
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                    setPadding(0, dp(8), 0, 0)
+                })
+                WeatherNewsHelper.searchCitiesOrPin(q) { list ->
+                    runOnUiThread {
+                        resultsBox.removeAllViews()
+                        if (list.isEmpty()) {
+                            resultsBox.addView(TextView(this@MainActivity).apply {
+                                text = AppLang.t(this@MainActivity, "city_not_found")
+                                setTextColor(Color.parseColor("#F87171"))
+                                setPadding(0, dp(8), 0, 0)
+                            })
+                            return@runOnUiThread
+                        }
+                        list.forEach { item ->
+                            val row = TextView(this@MainActivity).apply {
+                                text = item.displayName
+                                setTextColor(Color.WHITE)
+                                textSize = 13f
+                                setPadding(dp(10), dp(8), dp(10), dp(8))
+                                isFocusable = true
+                                isClickable = true
+                                setOnFocusChangeListener { v, has ->
+                                    v.setBackgroundColor(if (has) Color.parseColor("#3338BDF8") else Color.TRANSPARENT)
+                                }
+                                setOnClickListener {
+                                    Prefs.setWeatherLocation(this@MainActivity, item.shortName, item.lat, item.lon)
+                                    dialog.dismiss()
+                                    showWeatherPopup()
+                                }
+                            }
+                            resultsBox.addView(row)
+                        }
+                    }
+                }
+            }
+        }
+
+        card.addView(input)
+        card.addView(btnSearch, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(10); bottomMargin = dp(8)
+        })
+        card.addView(resultsBox)
+        dialog.setContentView(card)
+        dialog.show()
     }
 
     // === v2.8: WISHES.JSON DATE-WISE HERO CARD + DETAILS POPUP + AUDIO ===
