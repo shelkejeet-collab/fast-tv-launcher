@@ -485,5 +485,228 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
-    
+    // --- v2.9: App Language, Remote Mapping & Home/Overlay Display Toggles ---
+    private fun makeV29Card(): android.widget.LinearLayout = android.widget.LinearLayout(this).apply {
+        orientation = android.widget.LinearLayout.VERTICAL
+        setPadding(dp(20), dp(16), dp(20), dp(16))
+        background = GradientDrawable().apply {
+            setColor(Color.parseColor("#F20E1F3A"))
+            setStroke(dp(2), Color.parseColor("#38BDF8"))
+            cornerRadius = dp(16).toFloat()
+        }
+    }
+
+    private fun makeV29Row(label: String, onClick: () -> Unit): android.widget.TextView =
+        android.widget.TextView(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            isFocusable = true
+            isClickable = true
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#2238BDF8"))
+                setStroke(dp(1), Color.parseColor("#3338BDF8"))
+                cornerRadius = dp(10).toFloat()
+            }
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+            setOnFocusChangeListener { v, has ->
+                v.background = GradientDrawable().apply {
+                    setColor(Color.parseColor(if (has) "#0284C7" else "#2238BDF8"))
+                    setStroke(dp(if (has) 2 else 1), Color.parseColor(if (has) "#7DD3FC" else "#3338BDF8"))
+                    cornerRadius = dp(10).toFloat()
+                }
+            }
+            setOnClickListener { onClick() }
+        }
+
+    private fun showLanguageDialog() {
+        val dialog = android.app.Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+
+        val card = makeV29Card()
+        card.addView(android.widget.TextView(this).apply {
+            text = "🌐  ${AppLang.t(this@SettingsActivity, "app_language")}"
+            setTextColor(Color.WHITE)
+            textSize = 17f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(0, 0, 0, dp(6))
+        })
+        val cur = AppLang.get(this)
+        listOf(AppLang.MR to "मराठी", AppLang.HI to "हिन्दी", AppLang.EN to "English").forEach { (code, name) ->
+            val mark = if (cur == code) "✓  " else "    "
+            card.addView(makeV29Row("$mark$name") {
+                AppLang.set(this, code)
+                android.widget.Toast.makeText(this, AppLang.t(this, "language_saved"), android.widget.Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+                recreate()
+            })
+        }
+        dialog.setContentView(card)
+        dialog.show()
+    }
+
+    private fun showDisplayTogglesDialog() {
+        val dialog = android.app.Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+
+        val card = makeV29Card()
+        val scroll = android.widget.ScrollView(this).apply {
+            layoutParams = android.widget.LinearLayout.LayoutParams(dp(440), dp(420))
+        }
+        val body = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL }
+        scroll.addView(body)
+        card.addView(scroll)
+
+        fun render() {
+            body.removeAllViews()
+            fun onOff(v: Boolean) = if (v) "✓ ${AppLang.t(this, "on")}" else "☐ ${AppLang.t(this, "off")}"
+            fun section(t: String) = android.widget.TextView(this).apply {
+                text = t
+                setTextColor(Color.parseColor("#7DD3FC"))
+                textSize = 13f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setPadding(0, dp(10), 0, dp(2))
+            }
+
+            body.addView(section(AppLang.t(this, "home_display")))
+            body.addView(makeV29Row("${AppLang.t(this, "show_time")}:  ${onOff(Prefs.isHomeShowTime(this))}") {
+                Prefs.setHomeShowTime(this, !Prefs.isHomeShowTime(this)); render()
+            })
+            body.addView(makeV29Row("${AppLang.t(this, "show_date")}:  ${onOff(Prefs.isHomeShowDate(this))}") {
+                Prefs.setHomeShowDate(this, !Prefs.isHomeShowDate(this)); render()
+            })
+            body.addView(makeV29Row("${AppLang.t(this, "show_city")}:  ${onOff(Prefs.isHomeShowCity(this))}") {
+                Prefs.setHomeShowCity(this, !Prefs.isHomeShowCity(this)); render()
+            })
+            body.addView(makeV29Row("${AppLang.t(this, "show_weather")}:  ${onOff(Prefs.isHomeShowWeather(this))}") {
+                Prefs.setHomeShowWeather(this, !Prefs.isHomeShowWeather(this)); render()
+            })
+
+            body.addView(section(AppLang.t(this, "overlay_display")))
+            body.addView(makeV29Row("${AppLang.t(this, "show_time")}:  ${onOff(Prefs.isOverlayShowTime(this))}") {
+                Prefs.setOverlayShowTime(this, !Prefs.isOverlayShowTime(this)); OverlayWidgetService.startOrUpdate(this); render()
+            })
+            body.addView(makeV29Row("${AppLang.t(this, "show_date")}:  ${onOff(Prefs.isOverlayShowDate(this))}") {
+                Prefs.setOverlayShowDate(this, !Prefs.isOverlayShowDate(this)); OverlayWidgetService.startOrUpdate(this); render()
+            })
+            body.addView(makeV29Row("${AppLang.t(this, "show_city")}:  ${onOff(Prefs.isOverlayShowCity(this))}") {
+                Prefs.setOverlayShowCity(this, !Prefs.isOverlayShowCity(this)); OverlayWidgetService.startOrUpdate(this); render()
+            })
+            body.addView(makeV29Row("${AppLang.t(this, "show_weather")}:  ${onOff(Prefs.isOverlayShowWeather(this))}") {
+                Prefs.setOverlayShowWeather(this, !Prefs.isOverlayShowWeather(this)); OverlayWidgetService.startOrUpdate(this); render()
+            })
+
+            body.addView(section(AppLang.t(this, "weather")))
+            body.addView(makeV29Row("${AppLang.t(this, "hide_city_name")}:  ${onOff(Prefs.isHideCityName(this))}") {
+                Prefs.setHideCityName(this, !Prefs.isHideCityName(this)); OverlayWidgetService.startOrUpdate(this); render()
+            })
+            body.addView(makeV29Row(AppLang.t(this, "close")) { dialog.dismiss() })
+        }
+        render()
+        dialog.setContentView(card)
+        dialog.show()
+    }
+
+    private fun showRemoteMappingDialog() {
+        val dialog = android.app.Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+
+        val card = makeV29Card()
+        val scroll = android.widget.ScrollView(this).apply {
+            layoutParams = android.widget.LinearLayout.LayoutParams(dp(460), dp(420))
+        }
+        val body = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL }
+        scroll.addView(body)
+        card.addView(scroll)
+
+        fun render() {
+            body.removeAllViews()
+            body.addView(android.widget.TextView(this).apply {
+                text = "🎮  ${AppLang.t(this@SettingsActivity, "remote_mapping")}"
+                setTextColor(Color.WHITE)
+                textSize = 17f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setPadding(0, 0, 0, dp(6))
+            })
+            body.addView(makeV29Row("⚙  ${AppLang.t(this, "enable_accessibility")}") {
+                try { startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (_: Exception) {}
+            })
+            val homeOn = Prefs.isRemoteHomeOverride(this)
+            body.addView(makeV29Row("${AppLang.t(this, "home_button_override")}:  ${if (homeOn) "✓ ON" else "☐ OFF"}") {
+                Prefs.setRemoteHomeOverride(this, !homeOn)
+                render()
+            })
+
+            for (slot in 1..4) {
+                val kc = Prefs.getHotkeyKeyCode(this, slot)
+                val pkg = Prefs.getHotkeyPkg(this, slot)
+                val appLabel = when (pkg) {
+                    "" -> "—"
+                    packageName -> "Fast TV Launcher"
+                    "__LIVE_TV__" -> AppLang.t(this, "live_tv")
+                    else -> try {
+                        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+                    } catch (_: Exception) { pkg }
+                }
+                body.addView(makeV29Row("${AppLang.t(this, "hotkey_slot")} $slot  (KC:$kc)  →  $appLabel") {
+                    showHotkeySlotDialog(slot) { render() }
+                })
+            }
+            body.addView(makeV29Row(AppLang.t(this, "close")) { dialog.dismiss() })
+        }
+        render()
+        dialog.setContentView(card)
+        dialog.show()
+    }
+
+    private fun showHotkeySlotDialog(slot: Int, onDone: () -> Unit) {
+        val dialog = android.app.Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+
+        val card = makeV29Card()
+        card.addView(android.widget.TextView(this).apply {
+            text = "${AppLang.t(this@SettingsActivity, "hotkey_slot")} $slot"
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        })
+        card.addView(makeV29Row("🔘  ${AppLang.t(this, "learn_key")}") {
+            Prefs.setLearningSlot(this, slot)
+            android.widget.Toast.makeText(this, AppLang.t(this, "press_remote_key"), android.widget.Toast.LENGTH_LONG).show()
+            dialog.dismiss()
+        })
+        card.addView(makeV29Row("📱  ${AppLang.t(this, "select_app")}") {
+            dialog.dismiss()
+            val apps = mutableListOf(
+                "Fast TV Launcher" to packageName,
+                AppLang.t(this, "live_tv") to "__LIVE_TV__"
+            )
+            AppUtils.getInstalledApps(this).forEach { apps.add(it.label to it.packageName) }
+            val labels = apps.map { it.first }.toTypedArray()
+            android.app.AlertDialog.Builder(this)
+                .setTitle(AppLang.t(this, "select_app"))
+                .setItems(labels) { _, which ->
+                    Prefs.setHotkeyPkg(this, slot, apps[which].second)
+                    onDone()
+                }
+                .setNegativeButton(AppLang.t(this, "cancel"), null)
+                .show()
+        })
+        card.addView(makeV29Row("🗑  ${AppLang.t(this, "clear_mapping")}") {
+            Prefs.clearHotkey(this, slot)
+            dialog.dismiss()
+            onDone()
+        })
+        dialog.setContentView(card)
+        dialog.show()
+    }
 }
