@@ -690,7 +690,7 @@ class SettingsActivity : AppCompatActivity() {
                 "Fast TV Launcher" to packageName,
                 AppLang.t(this, "live_tv") to "__LIVE_TV__"
             )
-            AppUtils.getInstalledApps(this).forEach { apps.add(it.label to it.packageName) }
+            AppUtils.getInstalledTvAndApps(this).forEach { apps.add(it.label to it.packageName) }
             val labels = apps.map { it.first }.toTypedArray()
             android.app.AlertDialog.Builder(this)
                 .setTitle(AppLang.t(this, "select_app"))
