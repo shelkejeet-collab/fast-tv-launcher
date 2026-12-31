@@ -201,19 +201,38 @@ class OverlayWidgetService : Service() {
     }
 
     private fun updateText() {
-        val isMr = Prefs.getOverlayLang(this) == "Marathi"
-        val loc = if (isMr) Locale("mr", "IN") else Locale.ENGLISH
-        val timeFmt = SimpleDateFormat("hh:mm a", Locale.ENGLISH)
-        val dateFmt = SimpleDateFormat("EEE, dd MMM", loc)
+        val appLang = AppLang.get(this)
+        val loc = when (appLang) {
+            AppLang.MR -> Locale("mr", "IN")
+            AppLang.HI -> Locale("hi", "IN")
+            else -> Locale.ENGLISH
+        }
         val now = Date()
-        tvTime?.text = "${timeFmt.format(now)}  |  ${dateFmt.format(now)}"
-        val city = if (isMr) "शेवगाव" else "Shevgaon"
-        val tempPart = if (WeatherNewsHelper.lastTempC != null) {
-            "${WeatherNewsHelper.weatherIcon(WeatherNewsHelper.lastCode)} ${WeatherNewsHelper.lastTempC}°C  $city"
+        val showTime = Prefs.isOverlayShowTime(this)
+        val showDate = Prefs.isOverlayShowDate(this)
+        val showWeather = Prefs.isOverlayShowWeather(this)
+        val showCity = Prefs.isOverlayShowCity(this) && !Prefs.isHideCityName(this)
+
+        val leftParts = mutableListOf<String>()
+        if (showTime) leftParts.add(SimpleDateFormat("hh:mm a", loc).format(now))
+        if (showDate) leftParts.add(SimpleDateFormat("EEE, dd MMM", loc).format(now))
+        val leftText = leftParts.joinToString("  |  ")
+        tvTime?.text = leftText
+        tvTime?.visibility = if (leftText.isNotEmpty()) View.VISIBLE else View.GONE
+
+        val city = Prefs.getWeatherCityName(this)
+        val tempPart = if (showWeather) {
+            val baseTemp = if (WeatherNewsHelper.lastTempC != null) {
+                "${WeatherNewsHelper.weatherIcon(WeatherNewsHelper.lastCode)}${WeatherNewsHelper.lastTempC}°C"
+            } else {
+                weatherText.replace("Shevgaon", "").trim()
+            }
+            if (showCity && city.isNotBlank()) "$baseTemp $city" else baseTemp
         } else {
-            weatherText.replace("Shevgaon", city)
+            if (showCity && city.isNotBlank()) city else ""
         }
         tvWeather?.text = tempPart
+        tvWeather?.visibility = if (tempPart.isNotEmpty()) View.VISIBLE else View.GONE
     }
 
     override fun onDestroy() {
