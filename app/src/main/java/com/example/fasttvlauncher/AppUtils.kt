@@ -96,7 +96,7 @@ object AppUtils {
 
         // 2) Custom IPTV app shortcuts added by user in Settings
         val pm = ctx.packageManager
-        val customPkgs = Prefs.getCustomIptvPackages(ctx)
+       val customPkgs = Prefs.getIptvPackages(ctx)
         for (pkg in customPkgs) {
             val label = try {
                 pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
