@@ -701,7 +701,7 @@ private fun showMediaQueueDialog() {
         val ctrl = activeController ?: return
         val queue = ctrl.queue
         if (queue.isNullOrEmpty()) {
-            Toast.makeText(this, AppLang.t(this, "no_queue"), Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, AppLang.t(this@MainActivity, "no_queue"), Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -757,7 +757,7 @@ private fun showMediaQueueDialog() {
             setPadding(dp(4), 0, dp(4), dp(8))
         }
         val titleTv = TextView(this).apply {
-            text = "${AppLang.t(this, "queue_title")} (${queue.size})"
+            text = "${AppLang.t(this@MainActivity, "queue_title")} (${queue.size})"
             setTextColor(Color.parseColor("#86EFAC"))
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
@@ -784,7 +784,7 @@ private fun showMediaQueueDialog() {
         box.addView(scroll)
 
         fun styleToggle() {
-            pinToggleTv.text = if (pinnedOnly) AppLang.t(this, "pinned_only") else AppLang.t(this, "all_songs")
+            pinToggleTv.text = if (pinnedOnly) AppLang.t(this@MainActivity, "pinned_only") else AppLang.t(this@MainActivity, "all_songs")
             pinToggleTv.setTextColor(if (pinnedOnly) Color.parseColor("#FEF08A") else Color.parseColor("#CBD5E1"))
             pinToggleTv.background = GradientDrawable().apply {
                 setColor(if (pinnedOnly) Color.parseColor("#422F0A") else Color.parseColor("#22FFFFFF"))
@@ -895,13 +895,13 @@ private fun showMediaQueueDialog() {
             layoutParams = LinearLayout.LayoutParams(dp(420), LinearLayout.LayoutParams.WRAP_CONTENT)
         }
         val h = TextView(this).apply {
-            text = "⚠ ${AppLang.t(this, "no_internet_title")}"
+            text = "⚠ ${AppLang.t(this@MainActivity, "no_internet_title")}"
             setTextColor(Color.parseColor("#FDE047"))
             textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
         }
         val m = TextView(this).apply {
-            text = AppLang.t(this, "no_internet_msg")
+            text = AppLang.t(this@MainActivity, "no_internet_msg")
             setTextColor(Color.parseColor("#E2E8F0"))
             textSize = 14f
             setPadding(0, dp(8), 0, dp(16))
@@ -925,11 +925,11 @@ private fun showMediaQueueDialog() {
             }
             setOnClickListener { onClick() }
         }
-        val bNet = makeBtn(AppLang.t(this, "network_settings")) {
+        val bNet = makeBtn(AppLang.t(this@MainActivity, "network_settings")) {
             dialog.dismiss()
             try { startActivity(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)) } catch (_: Exception) {}
         }
-        val bRetry = makeBtn(AppLang.t(this, "retry")) {
+        val bRetry = makeBtn(AppLang.t(this@MainActivity, "retry")) {
             dialog.dismiss()
             onRetry?.invoke()
         }.apply {
@@ -961,19 +961,19 @@ private fun showMediaQueueDialog() {
             }
         }
         val titleTv = TextView(this).apply {
-            text = "${AppLang.t(this, "weather_details")} • ${Prefs.getWeatherCityName(this@MainActivity)}"
+            text = "${AppLang.t(this@MainActivity, "weather_details")} • ${Prefs.getWeatherCityName(this@MainActivity)}"
             setTextColor(Color.parseColor("#7DD3FC"))
             textSize = 16f
             typeface = Typeface.DEFAULT_BOLD
         }
         val bodyTv = TextView(this).apply {
-            text = AppLang.t(this, "searching")
+            text = AppLang.t(this@MainActivity, "searching")
             setTextColor(Color.WHITE)
             textSize = 14f
             setPadding(0, dp(10), 0, dp(14))
         }
         val searchBtn = TextView(this).apply {
-            text = "🔍 ${AppLang.t(this, "search_city_pin")}"
+            text = "🔍 ${AppLang.t(this@MainActivity, "search_city_pin")}"
             setTextColor(Color.WHITE)
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
@@ -1001,7 +1001,7 @@ private fun showMediaQueueDialog() {
         dialog.show()
 
         if (!AppLang.isOnline(this)) {
-            bodyTv.text = "${AppLang.t(this, "no_internet_title")} — ${AppLang.t(this, "no_internet_msg")}"
+            bodyTv.text = "${AppLang.t(this@MainActivity, "no_internet_title")} — ${AppLang.t(this@MainActivity, "no_internet_msg")}"
             return
         }
 
@@ -1013,7 +1013,7 @@ private fun showMediaQueueDialog() {
         ) { w ->
             runOnUiThread {
                 if (w == null) {
-                    bodyTv.text = AppLang.t(this, "city_not_found")
+                    bodyTv.text = AppLang.t(this@MainActivity, "city_not_found")
                 } else {
                     bodyTv.text = buildString {
                         append("${w.icon}  ${w.tempC}°C  (${w.desc})\n\n")
@@ -1044,7 +1044,7 @@ private fun showMediaQueueDialog() {
             }
         }
         val input = android.widget.EditText(this).apply {
-            hint = AppLang.t(this, "search_city_pin")
+            hint = AppLang.t(this@MainActivity, "search_city_pin")
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#94A3B8"))
             isSingleLine = true
@@ -1057,7 +1057,7 @@ private fun showMediaQueueDialog() {
         }
         val resultsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val btnSearch = TextView(this).apply {
-            text = "🔍 ${AppLang.t(this, "search")}"
+            text = "🔍 ${AppLang.t(this@MainActivity, "search")}"
             setTextColor(Color.WHITE)
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
