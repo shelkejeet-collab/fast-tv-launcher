@@ -1,8 +1,8 @@
 {
-  "ZEE5": "",
-  "Hotstar": "",
-  "Netflix": "",
-  "Prime": "",
+  "ZEE5": "https://raw.githubusercontent.com/shelkejeet-collab/fast-tv-launcher/main/zee5.png",
+  "Hotstar": "https://raw.githubusercontent.com/shelkejeet-collab/fast-tv-launcher/main/hotstar.png",
+  "Netflix": "https://raw.githubusercontent.com/shelkejeet-collab/fast-tv-launcher/main/netflix.png",
+  "Prime": "https://raw.githubusercontent.com/shelkejeet-collab/fast-tv-launcher/main/prime.png",
   "SmartTube": "",
   "Live News": ""
 }
