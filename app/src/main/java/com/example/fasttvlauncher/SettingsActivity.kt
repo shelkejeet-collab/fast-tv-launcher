@@ -42,7 +42,7 @@ class SettingsActivity : AppCompatActivity() {
             } catch (_: Exception) {
             }
             Prefs.setM3uLocalUri(this, uri.toString())
-            Toast.makeText(this, "लोकल M3U सेव्ह झाली (Built-in सुरक्षित आहे)", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Local M3U saved (Built-in is safe)", Toast.LENGTH_SHORT).show()
             showIptvMenu()
         }
     }
@@ -96,7 +96,7 @@ class SettingsActivity : AppCompatActivity() {
         )
 
         val hint = TextView(this).apply {
-            text = "OK: निवडा   •   BACK: मागे"
+            text = "OK: Select   •   BACK: Back"
             setTextColor(Color.parseColor("#64748B"))
             textSize = 11f
             gravity = Gravity.CENTER
@@ -148,17 +148,17 @@ class SettingsActivity : AppCompatActivity() {
 
     // === MAIN MENU ===
     private fun showMainMenu() {
-        resetPanel("MAIN", "Fast TV Launcher", "Settings • सब-मेनू निवडण्यासाठी OK दाबा")
+        resetPanel("MAIN", "Fast TV Launcher", "Settings • Press OK to select sub-menu")
 
         contentBox.addView(sectionLabel("HOME SCREEN"))
-        contentBox.addView(makeMenuCard("◷  Top Bar & Display", "Time, Date, Weather व Boot सुरू करणे") { showDisplayMenu() })
-        contentBox.addView(makeMenuCard("📺  Live TV / IPTV", "Built-in + Custom / Local M3U यादी (पिवळा रंग)") { showIptvMenu() })
-        contentBox.addView(makeMenuCard("✦  Best Wishes / पंचांग", "Date-wise शुभेच्छा व दाते पंचांग पॉपअप") { showWishesMenu() })
-        contentBox.addView(makeMenuCard("◉  Hidden Apps (✓)", "लपवलेली ॲप्स दाखवा किंवा लपवा") { showHiddenAppsMenu() })
+        contentBox.addView(makeMenuCard("◷  Top Bar & Display", "Time, Date, Weather & Boot settings") { showDisplayMenu() })
+        contentBox.addView(makeMenuCard("📺  Live TV / IPTV", "Built-in + Custom / Local M3U list") { showIptvMenu() })
+        contentBox.addView(makeMenuCard("✦  Best Wishes & Panchang", "Date-wise wishes & Panchang popup") { showWishesMenu() })
+        contentBox.addView(makeMenuCard("◉  Hidden Apps (✓)", "Show or hide hidden apps") { showHiddenAppsMenu() })
 
         contentBox.addView(sectionLabel("ADD-ONS & SYSTEM"))
-        contentBox.addView(makeMenuCard("⊞  Plugins / Add-ons", "भविष्यातील Add-on ॲप्स आपोआप इथे दिसतील") { showPluginsMenu() })
-        contentBox.addView(makeMenuCard("⚙  System", "Default Launcher व Android Settings") { showSystemMenu() })
+        contentBox.addView(makeMenuCard("⊞  Plugins / Add-ons", "Future add-on apps appear here") { showPluginsMenu() })
+        contentBox.addView(makeMenuCard("⚙  System", "Default Launcher & Android Settings") { showSystemMenu() })
         contentBox.addView(makeMenuCard("🌐  ${AppLang.t(this, "app_language")}", AppLang.label(AppLang.get(this))) { showLanguageDialog() })
         contentBox.addView(makeMenuCard("🎮  ${AppLang.t(this, "remote_mapping")}", "HOME + 4 Hotkeys") { showRemoteMappingDialog() })
         contentBox.addView(makeMenuCard("☁  ${AppLang.t(this, "weather")} / Overlay", "Time, Date, City, Weather") { showDisplayTogglesDialog() })
@@ -167,15 +167,15 @@ class SettingsActivity : AppCompatActivity() {
 
     // === SUB-MENU 1: DISPLAY ===
     private fun showDisplayMenu() {
-        resetPanel("DISPLAY", "Top Bar & Display", "प्रत्येक पर्याय स्वतंत्र चालू/बंद करा")
+        resetPanel("DISPLAY", "Top Bar & Display", "Toggle each option on or off")
         contentBox.addView(makeBackCard())
-        contentBox.addView(makeToggleCard("Time (वेळ)", Prefs.getShowClock(this)) { next ->
+        contentBox.addView(makeToggleCard("Time", Prefs.getShowClock(this)) { next ->
             Prefs.setShowClock(this, next); showDisplayMenu()
         })
-        contentBox.addView(makeToggleCard("Date (तारीख)", Prefs.getShowDate(this)) { next ->
+        contentBox.addView(makeToggleCard("Date", Prefs.getShowDate(this)) { next ->
             Prefs.setShowDate(this, next); showDisplayMenu()
         })
-        contentBox.addView(makeToggleCard("Weather (हवामान)", Prefs.getShowWeather(this)) { next ->
+        contentBox.addView(makeToggleCard("Weather", Prefs.getShowWeather(this)) { next ->
             Prefs.setShowWeather(this, next); showDisplayMenu()
         })
         contentBox.addView(makeToggleCard("Auto-start on TV Boot", Prefs.getAutoStartOnBoot(this)) { next ->
@@ -186,26 +186,26 @@ class SettingsActivity : AppCompatActivity() {
 
     // === SUB-MENU 2: DUAL IPTV ===
     private fun showIptvMenu() {
-        resetPanel("IPTV", "Live TV / IPTV", "Built-in यादी सुरक्षित राहून Custom यादी जोडता येते")
+        resetPanel("IPTV", "Live TV / IPTV", "Add Custom list while keeping Built-in safe")
         contentBox.addView(makeBackCard())
 
         val localUri = Prefs.getM3uLocalUri(this)
         val customUrl = Prefs.getCustomM3uUrl(this)
         val statusText = when {
-            localUri.isNotEmpty() -> "Built-in + Local .M3U File (★ Custom पिवळा)"
-            customUrl.isNotEmpty() -> "Built-in + Custom URL (★ Custom पिवळा)"
-            else -> "फक्त Built-in यादी चालू आहे"
+            localUri.isNotEmpty() -> "Built-in + Local .M3U File (★ Custom)"
+            customUrl.isNotEmpty() -> "Built-in + Custom URL (★ Custom)"
+            else -> "Only Built-in list is active"
         }
         contentBox.addView(infoNote(statusText))
 
-        contentBox.addView(makeMenuCard("＋  Set Custom M3U URL", "Built-in सोबत नवीन URL जोडा") { promptCustomM3uUrl() })
-        contentBox.addView(makeMenuCard("📁  Pick Local .M3U File", "TV/Drive वरची फाईल निवडा (Built-in राहील)") {
+        contentBox.addView(makeMenuCard("＋  Set Custom M3U URL", "Add a new URL alongside Built-in") { promptCustomM3uUrl() })
+        contentBox.addView(makeMenuCard("📁  Pick Local .M3U File", "Select file from TV/Drive (keeps Built-in)") {
             pickM3u.launch(arrayOf("*/*"))
         })
         if (localUri.isNotEmpty() || customUrl.isNotEmpty()) {
-            contentBox.addView(makeMenuCard("✕  Clear Custom Playlist", "फक्त Custom काढून Built-in चालू ठेवा") {
+            contentBox.addView(makeMenuCard("✕  Clear Custom Playlist", "Remove Custom and keep Built-in") {
                 Prefs.clearCustomM3u(this)
-                Toast.makeText(this, "Custom प्लेलिस्ट काढली", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Custom playlist cleared", Toast.LENGTH_SHORT).show()
                 showIptvMenu()
             })
         }
@@ -215,13 +215,13 @@ class SettingsActivity : AppCompatActivity() {
             Prefs.MODE_ZOOM -> "ZOOM"
             else -> "FILL (Full Screen)"
         }
-        contentBox.addView(makeMenuCard("↔  SD Screen Mode: $modeName", "बदलण्यासाठी OK दाबा") {
+        contentBox.addView(makeMenuCard("↔  SD Screen Mode: $modeName", "Press OK to switch") {
             Prefs.setVideoResizeMode(this, (Prefs.getVideoResizeMode(this) + 1) % 3)
             showIptvMenu()
         })
-        contentBox.addView(makeMenuCard("↺  Reset Built-in URL", "मूळ GitHub my_channels.m3u") {
+        contentBox.addView(makeMenuCard("↺  Reset Built-in URL", "Default GitHub my_channels.m3u") {
             Prefs.setM3uUrl(this, Prefs.DEFAULT_M3U_URL)
-            Toast.makeText(this, "Built-in URL रिसेट झाले", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Built-in URL reset", Toast.LENGTH_SHORT).show()
             showIptvMenu()
         })
         focusFirst()
@@ -229,15 +229,15 @@ class SettingsActivity : AppCompatActivity() {
 
     // === SUB-MENU 3: BEST WISHES & PANCHANG ===
     private fun showWishesMenu() {
-        resetPanel("WISHES", "Best Wishes / पंचांग", "Hero Banner वर आजच्या तारखेचे शुभेच्छा कार्ड")
+        resetPanel("WISHES", "Best Wishes & Panchang", "Daily wishes card on the Hero Banner")
         contentBox.addView(makeBackCard())
         contentBox.addView(makeToggleCard("Show Today's Wishes Card", Prefs.getWishesEnabled(this)) { next ->
             Prefs.setWishesEnabled(this, next); showWishesMenu()
         })
         contentBox.addView(makeMenuCard("✎  Edit wishes.json URL", Prefs.getWishesUrl(this)) { promptWishesUrl() })
-        contentBox.addView(makeMenuCard("↺  Reset Default wishes.json", "GitHub वरील मूळ wishes.json") {
+        contentBox.addView(makeMenuCard("↺  Reset Default wishes.json", "Default GitHub wishes.json") {
             Prefs.setWishesUrl(this, Prefs.DEFAULT_WISHES_URL)
-            Toast.makeText(this, "Default wishes.json रिसेट झाले", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Default wishes.json reset", Toast.LENGTH_SHORT).show()
             showWishesMenu()
         })
         focusFirst()
@@ -245,7 +245,7 @@ class SettingsActivity : AppCompatActivity() {
 
     // === SUB-MENU 4: HIDDEN APPS (ATV CHECKLIST) ===
     private fun showHiddenAppsMenu() {
-        resetPanel("HIDDEN", "Hidden Apps", "✓ टिक = लपवलेले   •   अनचेक = लगेच दिसेल")
+        resetPanel("HIDDEN", "Hidden Apps", "✓ Checked = Hidden   •   Unchecked = Visible")
         contentBox.addView(makeBackCard())
 
         val apps = AppUtils.getInstalledLaunchableApps(this).sortedBy { it.label.lowercase() }
@@ -261,7 +261,7 @@ class SettingsActivity : AppCompatActivity() {
                 isClickable = true
             }
             val icon = ImageView(this).apply {
-              setImageDrawable(try { packageManager.getApplicationIcon(app.packageName) } catch (_: Exception) { null })
+                setImageDrawable(try { packageManager.getApplicationIcon(app.packageName) } catch (_: Exception) { null })
                 scaleType = ImageView.ScaleType.FIT_CENTER
             }
             val title = TextView(this).apply {
@@ -295,7 +295,7 @@ class SettingsActivity : AppCompatActivity() {
 
     // === SUB-MENU 5: PLUGINS / ADD-ONS AUTO-DISCOVERY ===
     private fun showPluginsMenu() {
-        resetPanel("PLUGINS", "Plugins / Add-ons", "इन्स्टॉल केलेली Add-on ॲप्स आपोआप इथे दिसतात")
+        resetPanel("PLUGINS", "Plugins / Add-ons", "Installed Add-on apps appear here automatically")
         contentBox.addView(makeBackCard())
 
         val intent = Intent(ACTION_PLUGIN)
@@ -307,7 +307,7 @@ class SettingsActivity : AppCompatActivity() {
 
         if (found.isEmpty()) {
             contentBox.addView(
-                infoNote("सध्या कोणतेही Add-on इन्स्टॉल नाही.\nभविष्यात Add-on APK इन्स्टॉल करताच त्याचे कार्ड आपोआप इथे दिसेल.")
+                infoNote("No Add-ons installed yet.\nFuture Add-on APKs will appear here automatically.")
             )
         } else {
             found.forEach { info ->
@@ -318,7 +318,7 @@ class SettingsActivity : AppCompatActivity() {
                     try {
                         startActivity(Intent(ACTION_PLUGIN).setClassName(pkg, cls))
                     } catch (_: Exception) {
-                        Toast.makeText(this, "$label उघडता आले नाही", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Could not open $label", Toast.LENGTH_SHORT).show()
                     }
                 })
             }
@@ -328,15 +328,15 @@ class SettingsActivity : AppCompatActivity() {
 
     // === SUB-MENU 6: SYSTEM ===
     private fun showSystemMenu() {
-        resetPanel("SYSTEM", "System", "लाँचर व TV सेटिंग्ज")
+        resetPanel("SYSTEM", "System", "Launcher & TV settings")
         contentBox.addView(makeBackCard())
-        contentBox.addView(makeMenuCard("⌂  Set as Default Launcher", "Home बटन दाबल्यावर हा लाँचर उघडा") {
+        contentBox.addView(makeMenuCard("⌂  Set as Default Launcher", "Open this launcher when HOME is pressed") {
             AppUtils.openSystemSettings(this, Settings.ACTION_HOME_SETTINGS)
         })
-        contentBox.addView(makeMenuCard("⚙  Android System Settings", "TV चे मूळ सेटिंग्ज उघडा") {
+        contentBox.addView(makeMenuCard("⚙  Android System Settings", "Open TV's built-in settings") {
             AppUtils.openSystemSettings(this, Settings.ACTION_SETTINGS)
         })
-        contentBox.addView(makeMenuCard("ⓘ  App Info", "Fast TV Launcher स्टोरेज व परमिशन") {
+        contentBox.addView(makeMenuCard("ⓘ  App Info", "Fast TV Launcher storage & permissions") {
             try {
                 startActivity(
                     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
@@ -353,7 +353,7 @@ class SettingsActivity : AppCompatActivity() {
     private fun promptCustomM3uUrl() {
         val et = EditText(this).apply {
             setText(Prefs.getCustomM3uUrl(this@SettingsActivity))
-            hint = "http:// किंवा https:// .m3u / .m3u8 लिंक"
+            hint = "http:// or https:// .m3u / .m3u8 link"
             setSingleLine(true)
             setPadding(dp(16), dp(12), dp(16), dp(12))
         }
@@ -364,10 +364,10 @@ class SettingsActivity : AppCompatActivity() {
                 val url = et.text.toString().trim()
                 if (url.startsWith("http://") || url.startsWith("https://")) {
                     Prefs.setCustomM3uUrl(this, url)
-                    Toast.makeText(this, "Custom URL सेव्ह झाली (Built-in राहील)", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Custom URL saved (Built-in kept)", Toast.LENGTH_SHORT).show()
                     showIptvMenu()
                 } else {
-                    Toast.makeText(this, "कृपया वैध http/https लिंक टाका", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Please enter a valid http/https link", Toast.LENGTH_SHORT).show()
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -387,7 +387,7 @@ class SettingsActivity : AppCompatActivity() {
                 val url = et.text.toString().trim()
                 if (url.startsWith("http://") || url.startsWith("https://")) {
                     Prefs.setWishesUrl(this, url)
-                    Toast.makeText(this, "wishes.json लिंक सेव्ह झाली", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "wishes.json URL saved", Toast.LENGTH_SHORT).show()
                     showWishesMenu()
                 }
             }
@@ -419,13 +419,13 @@ class SettingsActivity : AppCompatActivity() {
         ).apply { bottomMargin = dp(8) }
     }
 
-    private fun makeBackCard(): View = makeMenuCard("←  Back", "मुख्य सेटिंग मेनूमध्ये जा", isAccent = true) {
+    private fun makeBackCard(): View = makeMenuCard("←  Back", "Go to main settings menu", isAccent = true) {
         showMainMenu()
     }
 
     private fun makeToggleCard(title: String, enabled: Boolean, onToggle: (Boolean) -> Unit): View {
         val state = if (enabled) "ON" else "OFF"
-        return makeMenuCard(title, "सध्याची स्थिती: $state") {
+        return makeMenuCard(title, "Status: $state") {
             onToggle(!enabled)
         }
     }
@@ -485,6 +485,7 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
     // --- v2.9: App Language, Remote Mapping & Home/Overlay Display Toggles ---
     private fun makeV29Card(): android.widget.LinearLayout = android.widget.LinearLayout(this).apply {
         orientation = android.widget.LinearLayout.VERTICAL
