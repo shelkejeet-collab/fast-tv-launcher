@@ -609,19 +609,7 @@ tts?.shutdown()
         }
         root.addView(ottRow)
 
-        // === APPS ROW ===
-        val appsHeader = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        appsHeader.addView(
-            sectionHeader("Apps (OK लाँग-प्रेस: Move / Hide)"),
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        )
-        appsHeader.addView(makeSubtlePill("All Apps →") {
-            startActivity(Intent(this, AllAppsActivity::class.java))
-        })
-        root.addView(appsHeader)
+       
 
         appsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
