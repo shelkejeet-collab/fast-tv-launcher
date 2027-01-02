@@ -579,7 +579,7 @@ tts?.shutdown()
         root.addView(heroFrame)
 
         // === OTT RELEASES & QUICK RESUME ===
-        root.addView(sectionHeader("OTT Releases & Quick Resume"))
+        
         val ottRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(6), 0, dp(10))
@@ -2033,8 +2033,8 @@ private fun showMediaQueueDialog() {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = makeCardDrawable("#131E30", "#22324A", "#38BDF8", 12)
-                setPadding(dp(10), dp(10), dp(10), dp(10))
+                background = makeCardDrawable("#131E30", "#22324A", "#38BDF8", 10)
+                setPadding(dp(8), dp(6), dp(8), dp(6))
                 isFocusable = true
                 isClickable = true
                 isLongClickable = true
@@ -2043,8 +2043,8 @@ private fun showMediaQueueDialog() {
                     showHomeAppOptions(app.packageName, app.label, sorted.map { it.packageName }, idx)
                     true
                 }
-                layoutParams = LinearLayout.LayoutParams(0, dp(58), 1f).apply {
-                    if (idx < apps.lastIndex) marginEnd = dp(10)
+                layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                    marginEnd = dp(8)
                 }
             }
             val iv = ImageView(this).apply {
@@ -2056,17 +2056,39 @@ private fun showMediaQueueDialog() {
             val tv = TextView(this).apply {
                 text = app.label
                 setTextColor(Color.WHITE)
-                textSize = 12f
+                textSize = 11f
                 typeface = Typeface.DEFAULT_BOLD
                 isSingleLine = true
                 ellipsize = TextUtils.TruncateAt.END
-                setPadding(dp(8), 0, 0, 0)
+                setPadding(dp(6), 0, 0, 0)
             }
-            card.addView(iv, LinearLayout.LayoutParams(dp(30), dp(30)))
+            card.addView(iv, LinearLayout.LayoutParams(dp(22), dp(22)))
             card.addView(tv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             appsRow.addView(card)
         }
+
+        // Apps रोमध्ये शेवटी छोटे All Apps बटण
+        val allAppsBtn = TextView(this).apply {
+            text = "All Apps →"
+            setTextColor(Color.WHITE)
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            isFocusable = true
+            isClickable = true
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = makeCardDrawable("#1D3557", "#3B82F6", "#7DD3FC", 10)
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, AllAppsActivity::class.java))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(44)
+            )
+        }
+        appsRow.addView(allAppsBtn)
     }
+    
 
     private fun showHomeAppOptions(pkg: String, label: String, currentOrder: List<String>, idx: Int) {
         val options = arrayOf("← डावीकडे हलवा (Move Left)", "→ उजवीकडे हलवा (Move Right)", "अ‍ॅप लपवा (Hide App)")
