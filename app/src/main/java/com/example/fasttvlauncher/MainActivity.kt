@@ -1202,9 +1202,11 @@ private fun showMediaQueueDialog() {
         } catch (_: Exception) {
         }
         wishMediaPlayer = null
+        tts?.stop()
     }
 
     private fun showWishDetailsDialog(wish: WishSlide) {
+        speakWishText("${wish.title}. ${wish.subtitle}. ${wish.details}")
         val dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -2293,5 +2295,9 @@ private fun showMediaQueueDialog() {
         }
     }
 
-    
+ private fun speakWishText(textToSpeak: String) {
+        if (isTtsReady && textToSpeak.isNotEmpty()) {
+            tts?.speak(textToSpeak, TextToSpeech.QUEUE_FLUSH, null, "wish_tts")
+        }
+    }   
 }
