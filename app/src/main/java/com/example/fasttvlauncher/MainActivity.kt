@@ -1941,30 +1941,59 @@ private fun showMediaQueueDialog() {
     }
 
     private fun loadOttPosters() {
-        TmdbHelper.fetchOttPosters { map ->
-            runOnUiThread {
-                val poolUrls = map.values.distinct().filter { it.isNotBlank() }
-                ottBackdrops.entries.forEachIndexed { idx, (key, iv) ->
-                    val primaryUrl = map[key]
-                        ?: if (key.contains("Hotstar", true)) map["JioHotstar"] ?: map["Hotstar"] else null
-                    val targetUrl = primaryUrl?.takeIf { it.isNotBlank() }
-                        ?: poolUrls.getOrNull(idx % poolUrls.size.coerceAtLeast(1))
-                        ?: return@forEachIndexed
-                    TmdbHelper.loadBitmap(targetUrl) { bmp ->
-                        runOnUiThread {
-                            if (bmp != null) {
-                                iv.setImageBitmap(bmp)
-                            } else {
-                                val alt = poolUrls.firstOrNull { it != targetUrl } ?: return@runOnUiThread
-                                TmdbHelper.loadBitmap(alt) { b2 ->
-                                    runOnUiThread { if (b2 != null) iv.setImageBitmap(b2) }
+        val customJsonUrl = "https://raw.githubusercontent.com/shelkejeet-collab/fast-tv-launcher/main/ott_posters.json"
+        Thread {
+            val manualMap = mutableMapOf<String, String>()
+            try {
+                val conn = (URL(customJsonUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                }
+                if (conn.responseCode in 200..299) {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val obj = org.json.JSONObject(body)
+                    obj.keys().forEach { k ->
+                        val v = obj.optString(k, "").trim()
+                        if (v.isNotBlank()) manualMap[k] = v
+                    }
+                }
+                conn.disconnect()
+            } catch (_: Exception) {
+            }
+
+            TmdbHelper.fetchOttPosters { autoMap ->
+                runOnUiThread {
+                    val poolUrls = autoMap.values.distinct().filter { it.isNotBlank() }
+                    ottBackdrops.entries.forEachIndexed { idx, (key, iv) ->
+                        // १. Manual URL तपासणे (ott_posters.json मधून)
+                        val manualUrl = manualMap[key]?.takeIf { it.isNotBlank() }
+                        
+                        // २. Auto URL fallback (TMDB वरून)
+                        val primaryAutoUrl = autoMap[key]
+                            ?: if (key.contains("Hotstar", true)) autoMap["JioHotstar"] ?: autoMap["Hotstar"] else null
+                        
+                        // अंतिम निवडलेली लिंक
+                        val targetUrl = manualUrl
+                            ?: primaryAutoUrl?.takeIf { it.isNotBlank() }
+                            ?: poolUrls.getOrNull(idx % poolUrls.size.coerceAtLeast(1))
+                            ?: return@forEachIndexed
+
+                        TmdbHelper.loadBitmap(targetUrl) { bmp ->
+                            runOnUiThread {
+                                if (bmp != null) {
+                                    iv.setImageBitmap(bmp)
+                                } else {
+                                    val alt = poolUrls.firstOrNull { it != targetUrl } ?: return@runOnUiThread
+                                    TmdbHelper.loadBitmap(alt) { b2 ->
+                                        runOnUiThread { if (b2 != null) iv.setImageBitmap(b2) }
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
+        }.start()
     }
 
     private fun showHeroSlide() {
