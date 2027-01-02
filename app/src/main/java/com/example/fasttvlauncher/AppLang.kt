@@ -15,18 +15,18 @@ object AppLang {
 
     fun get(ctx: Context): String {
         val sp = ctx.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
-        return when (sp.getString(KEY_APP_LANG, MR)) {
+        return when (sp.getString(KEY_APP_LANG, EN)) {
             HI -> HI
-            EN -> EN
-            else -> MR
+            MR -> MR
+            else -> EN
         }
     }
 
     fun set(ctx: Context, lang: String) {
         val safe = when (lang) {
             HI -> HI
-            EN -> EN
-            else -> MR
+            MR -> MR
+            else -> EN
         }
         ctx.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
             .edit()
@@ -36,8 +36,8 @@ object AppLang {
 
     fun label(lang: String): String = when (lang) {
         HI -> "हिन्दी"
-        EN -> "English"
-        else -> "मराठी"
+        MR -> "मराठी"
+        else -> "English"
     }
 
     fun t(ctx: Context, key: String): String = t(get(ctx), key)
