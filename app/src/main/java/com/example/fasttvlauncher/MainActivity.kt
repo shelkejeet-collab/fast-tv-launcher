@@ -167,6 +167,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         stopWishAudio()
+        tts?.stop()
+tts?.shutdown()
         super.onDestroy()
     }
 
@@ -2291,9 +2293,5 @@ private fun showMediaQueueDialog() {
         }
     }
 
-    override fun onDestroy() {
-        tts?.stop()
-        tts?.shutdown()
-        super.onDestroy()
-    }
+    
 }
