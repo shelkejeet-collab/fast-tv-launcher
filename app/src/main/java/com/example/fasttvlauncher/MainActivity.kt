@@ -2017,6 +2017,9 @@ private fun showMediaQueueDialog() {
                         if (bmp != null) ivHeroBackdrop.setImageBitmap(bmp)
                     }
                 }
+           
+            } else {
+                ivHeroBackdrop.setImageBitmap(createWishCosmicBackdrop())
             }
         } else {
             val tmdbIdx = if (wish != null) heroIndex - 1 else heroIndex
@@ -2339,4 +2342,120 @@ private fun showMediaQueueDialog() {
             tts?.speak(textToSpeak, TextToSpeech.QUEUE_FLUSH, null, "wish_tts")
         }
     }   
+ private fun createWishCosmicBackdrop(width: Int = 1280, height: Int = 720): Bitmap {
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+
+        // 1. सण-उत्सव व अध्यात्मिक ग्रेडियंट बॅकग्राउंड
+        val bgGrad = android.graphics.LinearGradient(
+            0f, 0f, width.toFloat(), height.toFloat(),
+            intArrayOf(
+                Color.parseColor("#1E1B4B"), // गडद निळसर जांभळा
+                Color.parseColor("#4C1D95"), // रॉयल जांभळा
+                Color.parseColor("#7C2D12"), // उत्सवी भगवा-तांबूस
+                Color.parseColor("#0F172A")  // रात्रीचा निळा
+            ),
+            null,
+            android.graphics.Shader.TileMode.CLAMP
+        )
+        c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), Paint().apply { shader = bgGrad })
+
+        // 2. उजव्या बाजूला नवग्रह व राशी चक्राचे केंद्र
+        val cx = width * 0.77f
+        val cy = height * 0.50f
+
+        // सोनेरी उत्सवी प्रकाश (Glow)
+        val glow = android.graphics.RadialGradient(
+            cx, cy, 340f,
+            intArrayOf(Color.parseColor("#66F59E0B"), Color.parseColor("#22FDE047"), Color.TRANSPARENT),
+            null,
+            android.graphics.Shader.TileMode.CLAMP
+        )
+        c.drawCircle(cx, cy, 340f, Paint().apply { shader = glow })
+
+        // उत्सवाचे हलके प्रकाशकिरण (Festival Sunburst Rays)
+        val rayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#22FDE047")
+            strokeWidth = 3f
+        }
+        for (i in 0 until 24) {
+            val angle = Math.toRadians(i * 15.0)
+            val x2 = cx + (Math.cos(angle) * 320f).toFloat()
+            val y2 = cy + (Math.sin(angle) * 320f).toFloat()
+            c.drawLine(cx, cy, x2, y2, rayPaint)
+        }
+
+        // 3. ग्रह व राशींची वर्तुळे (Orbits)
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = Color.parseColor("#55FBBF24")
+            strokeWidth = 2f
+        }
+        c.drawCircle(cx, cy, 245f, ringPaint)
+        c.drawCircle(cx, cy, 180f, ringPaint)
+        c.drawCircle(cx, cy, 115f, ringPaint)
+        c.drawCircle(cx, cy, 55f, ringPaint)
+
+        // 4. 12 राशींची चिन्हे (Zodiac Ring)
+        val zodiac = arrayOf("♈", "♉", "♊", "♋", "♌", "♍", "♎", "♏", "♐", "♑", "♒", "♓")
+        val zPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#CCFDE68A")
+            textSize = 30f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        for (i in zodiac.indices) {
+            val angle = Math.toRadians(i * 30.0 - 90.0)
+            val x = cx + (Math.cos(angle) * 212f).toFloat()
+            val y = cy + (Math.sin(angle) * 212f).toFloat() + 10f
+            c.drawText(zodiac[i], x, y, zPaint)
+        }
+
+        // 5. नवग्रह मंडल (9 Graha Dots on inner orbits)
+        val grahaColors = intArrayOf(
+            Color.parseColor("#F59E0B"), // सूर्य
+            Color.parseColor("#F8FAFC"), // चंद्र
+            Color.parseColor("#EF4444"), // मंगळ
+            Color.parseColor("#22C55E"), // बुध
+            Color.parseColor("#FACC15"), // गुरू
+            Color.parseColor("#E0F2FE"), // शुक्र
+            Color.parseColor("#60A5FA"), // शनी
+            Color.parseColor("#94A3B8"), // राहू
+            Color.parseColor("#C084FC")  // केतू
+        )
+        val gPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        for (i in 0 until 9) {
+            val radius = if (i % 2 == 0) 115f else 180f
+            val angle = Math.toRadians(i * 40.0 + 18.0)
+            val gx = cx + (Math.cos(angle) * radius).toFloat()
+            val gy = cy + (Math.sin(angle) * radius).toFloat()
+            gPaint.color = grahaColors[i]
+            c.drawCircle(gx, gy, if (i == 0) 11f else 7.5f, gPaint)
+        }
+
+        // मध्यभागी शुभ चिन्ह (सूर्य / स्वस्तिक / स्टार)
+        val centerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FEF08A")
+            textSize = 44f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        c.drawText("✦", cx, cy + 15f, centerPaint)
+
+        // 6. बॅकग्राउंडमध्ये लुकलुकणाऱ्या चांदण्या
+        val starPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#88FFFFFF")
+        }
+        val starCoords = arrayOf(
+            0.12f to 0.18f, 0.25f to 0.12f, 0.42f to 0.22f,
+            0.55f to 0.14f, 0.18f to 0.80f, 0.48f to 0.78f,
+            0.60f to 0.86f, 0.35f to 0.45f, 0.92f to 0.15f,
+            0.94f to 0.82f, 0.08f to 0.52f, 0.65f to 0.28f
+        )
+        for ((sx, sy) in starCoords) {
+            c.drawCircle(width * sx, height * sy, 2.8f, starPaint)
+        }
+
+        return bmp
+    }
 }
