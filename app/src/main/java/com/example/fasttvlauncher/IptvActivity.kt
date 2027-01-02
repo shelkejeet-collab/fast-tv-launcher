@@ -40,6 +40,7 @@ class IptvActivity : AppCompatActivity() {
     private val localPrefs by lazy { getSharedPreferences("fast_tv_launcher_prefs", Context.MODE_PRIVATE) }
 
     private lateinit var playerView: PlayerView
+    private lateinit var previewBorder: View
     private lateinit var spinner: ProgressBar
     private lateinit var osdBar: LinearLayout
     private lateinit var tvOsdNum: TextView
@@ -70,6 +71,8 @@ class IptvActivity : AppCompatActivity() {
     private var searchQuery: String = ""
     private var movingChannelUrl: String? = null
 
+    private var previewRunnable: Runnable? = null
+
     private val hideOsdRunnable = Runnable {
         if (guideOverlay.visibility != View.VISIBLE) {
             osdBar.visibility = View.GONE
@@ -77,7 +80,7 @@ class IptvActivity : AppCompatActivity() {
         }
     }
 
-   private val tabs = listOf(
+    private val tabs = listOf(
         "Fav" to "★ Fav",
         "All" to "All",
         "Custom" to "★ Custom",
@@ -90,6 +93,7 @@ class IptvActivity : AppCompatActivity() {
         "Music" to "Music",
         "Info" to "Info"
     )
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -113,6 +117,7 @@ class IptvActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(hideOsdRunnable)
+        previewRunnable?.let { handler.removeCallbacks(it) }
         player?.release()
         player = null
         pool.shutdownNow()
@@ -124,7 +129,7 @@ class IptvActivity : AppCompatActivity() {
             setBackgroundColor(Color.BLACK)
         }
 
-        // Video surface (applyResizeMode MUST stay outside apply{} to avoid lateinit crash)
+        // Single PlayerView (resizes between Fullscreen and 16:9 Mini Preview)
         playerView = PlayerView(this).apply {
             useController = false
             isFocusable = true
@@ -133,11 +138,22 @@ class IptvActivity : AppCompatActivity() {
         applyResizeMode()
         root.addView(playerView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
+        // Blue border box drawn around the Mini Preview when guide is open
+        previewBorder = View(this).apply {
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                setColor(Color.TRANSPARENT)
+                setStroke(dp(3), Color.parseColor("#38BDF8"))
+                cornerRadius = dp(8).toFloat()
+            }
+        }
+        root.addView(previewBorder, FrameLayout.LayoutParams(0, 0))
+
         // Buffering spinner
         spinner = ProgressBar(this).apply { visibility = View.GONE }
         root.addView(spinner, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER))
 
-        // === POLISHED BOTTOM HORIZONTAL OSD BAR (5 Buttons — No Settings) ===
+        // === BOTTOM HORIZONTAL OSD BAR ===
         osdBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -215,7 +231,7 @@ class IptvActivity : AppCompatActivity() {
                 val added = Prefs.toggleFavorite(this, ch.url)
                 Toast.makeText(
                     this,
-                    if (added) "★ ${ch.name} Favorites मध्ये जोडले" else "${ch.name} Favorites मधून काढले",
+                    if (added) "★ ${ch.name} added to Favorites" else "${ch.name} removed from Favorites",
                     Toast.LENGTH_SHORT
                 ).show()
                 updateFavButtonLabel()
@@ -251,9 +267,9 @@ class IptvActivity : AppCompatActivity() {
         }
         root.addView(osdBar, osdLp)
 
-        // === COMPACT 2-COLUMN LIVE TV GUIDE (with Search + Sticky Move Mode) ===
+        // === COMPACT 2-COLUMN LIVE TV GUIDE (leaves right side clear for 16:9 Mini Preview) ===
         guideOverlay = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#88000000"))
+            setBackgroundColor(Color.parseColor("#B3050A14"))
             visibility = View.GONE
             isClickable = true
         }
@@ -265,10 +281,10 @@ class IptvActivity : AppCompatActivity() {
                 setColor(Color.parseColor("#F00B1424"))
                 setStroke(dp(1), Color.parseColor("#334155"))
             }
-            setPadding(dp(12), dp(12), dp(12), dp(12))
+            setPadding(dp(10), dp(10), dp(10), dp(10))
         }
 
-        // Left vertical slim sub-box
+        // Left vertical slim category box
         val catScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             background = GradientDrawable().apply {
@@ -276,15 +292,15 @@ class IptvActivity : AppCompatActivity() {
                 setColor(Color.parseColor("#CC111C30"))
                 setStroke(dp(1), Color.parseColor("#334155"))
             }
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setPadding(dp(6), dp(6), dp(6), dp(6))
         }
         catContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         catScroll.addView(catContainer)
-        guideCard.addView(catScroll, LinearLayout.LayoutParams(dp(152), LinearLayout.LayoutParams.MATCH_PARENT).apply {
-            marginEnd = dp(10)
+        guideCard.addView(catScroll, LinearLayout.LayoutParams(dp(136), LinearLayout.LayoutParams.MATCH_PARENT).apply {
+            marginEnd = dp(8)
         })
 
-        // Right compact channel list box
+        // Middle compact channel list box (reduced width for Mini Preview)
         val rightCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
@@ -292,14 +308,13 @@ class IptvActivity : AppCompatActivity() {
                 setColor(Color.parseColor("#CC111C30"))
                 setStroke(dp(1), Color.parseColor("#334155"))
             }
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
         }
 
-        // Header row with Search button
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), 0, 0, dp(8))
+            setPadding(dp(4), 0, 0, dp(6))
         }
         tvGuideHeader = TextView(this).apply {
             text = "Loading channels..."
@@ -320,20 +335,61 @@ class IptvActivity : AppCompatActivity() {
         chScroll.addView(chContainer)
         rightCol.addView(chScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        guideCard.addView(rightCol, LinearLayout.LayoutParams(dp(400), LinearLayout.LayoutParams.MATCH_PARENT))
+        guideCard.addView(rightCol, LinearLayout.LayoutParams(dp(320), LinearLayout.LayoutParams.MATCH_PARENT))
 
         val guideLp = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT,
             dp(470),
             Gravity.START or Gravity.CENTER_VERTICAL
         ).apply {
-            marginStart = dp(24)
+            marginStart = dp(20)
         }
         guideOverlay.addView(guideCard, guideLp)
+        // Put guideOverlay UNDER playerView? No — keep PlayerView resized on the right side by bringing it to front when previewing
         root.addView(guideOverlay, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
         updateZoomLabel()
         return root
+    }
+
+    private fun setMiniPreviewMode(enabled: Boolean) {
+        if (enabled) {
+            val w = dp(352) // 16:9 width
+            val h = dp(198) // 16:9 height
+            val lp = FrameLayout.LayoutParams(w, h, Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                marginEnd = dp(24)
+            }
+            playerView.layoutParams = lp
+            previewBorder.layoutParams = FrameLayout.LayoutParams(w + dp(6), h + dp(6), Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                marginEnd = dp(21)
+            }
+            previewBorder.visibility = View.VISIBLE
+            playerView.bringToFront()
+            previewBorder.bringToFront()
+            spinner.bringToFront()
+        } else {
+            previewRunnable?.let { handler.removeCallbacks(it) }
+            previewBorder.visibility = View.GONE
+            playerView.layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            applyResizeMode()
+            guideOverlay.bringToFront()
+            osdBar.bringToFront()
+            spinner.bringToFront()
+        }
+    }
+
+    private fun schedulePreview(ch: ChannelItem) {
+        previewRunnable?.let { handler.removeCallbacks(it) }
+        val r = Runnable {
+            if (guideOverlay.visibility == View.VISIBLE && currentChannel?.url != ch.url) {
+                playChannel(ch, showOsdAfter = false)
+            }
+        }
+        previewRunnable = r
+        handler.postDelayed(r, 600L)
     }
 
     private fun initPlayer() {
@@ -377,7 +433,7 @@ class IptvActivity : AppCompatActivity() {
         btnFavOsd.text = if (isFav) "★ Saved" else "☆ Fav"
     }
 
-private fun loadPlaylist(showGuideWhenReady: Boolean) {
+    private fun loadPlaylist(showGuideWhenReady: Boolean) {
         spinner.visibility = View.VISIBLE
         pool.execute {
             val builtInContent = try {
@@ -421,7 +477,7 @@ private fun loadPlaylist(showGuideWhenReady: Boolean) {
                 if (showGuideWhenReady) openGuide()
 
                 if (allChannels.isEmpty()) {
-                    Toast.makeText(this, "चॅनेल लिस्ट लोड झाली नाही", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Failed to load channel list", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -467,7 +523,7 @@ private fun loadPlaylist(showGuideWhenReady: Boolean) {
 
     private fun showSearchDialog() {
         val input = EditText(this).apply {
-            hint = "चॅनेलचे नाव लिहा (उदा. ABP, Zee, Sony)..."
+            hint = "Enter channel name (e.g. ABP, Zee, Sony)..."
             setText(searchQuery)
             setSingleLine(true)
             setPadding(dp(16), dp(12), dp(16), dp(12))
@@ -498,10 +554,10 @@ private fun loadPlaylist(showGuideWhenReady: Boolean) {
             val btn = TextView(this).apply {
                 text = label
                 setTextColor(Color.WHITE)
-                textSize = 13f
+                textSize = 12f
                 typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 background = makeCategorySelector(selected)
-                setPadding(dp(12), dp(9), dp(12), dp(9))
+                setPadding(dp(10), dp(8), dp(10), dp(8))
                 isFocusable = true
                 isClickable = true
                 setOnClickListener {
@@ -514,7 +570,7 @@ private fun loadPlaylist(showGuideWhenReady: Boolean) {
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(6) }
+                ).apply { bottomMargin = dp(5) }
             }
             catContainer.addView(btn)
         }
@@ -522,7 +578,7 @@ private fun loadPlaylist(showGuideWhenReady: Boolean) {
         val divider = View(this).apply { setBackgroundColor(Color.parseColor("#334155")) }
         catContainer.addView(divider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
             topMargin = dp(4)
-            bottomMargin = dp(8)
+            bottomMargin = dp(6)
         })
 
         catContainer.addView(makeSideAction("↻ Reload") { loadPlaylist(showGuideWhenReady = true) })
@@ -535,7 +591,7 @@ private fun loadPlaylist(showGuideWhenReady: Boolean) {
         currentList = filterByTab(activeTab)
 
         if (movingChannelUrl != null) {
-            tvGuideHeader.text = "✥ MOVE MODE: ↑ ↓ ने हलवा • OK ने सेव्ह"
+            tvGuideHeader.text = "✥ MOVE MODE: ↑ ↓ to move • OK to save"
             tvGuideHeader.setTextColor(Color.parseColor("#60A5FA"))
         } else {
             val qTag = if (searchQuery.isNotBlank()) " • \"$searchQuery\"" else ""
@@ -546,13 +602,13 @@ private fun loadPlaylist(showGuideWhenReady: Boolean) {
         if (currentList.isEmpty()) {
             chContainer.addView(TextView(this).apply {
                 text = when {
-                    searchQuery.isNotBlank() -> "\"$searchQuery\" सापडले नाही.\nSearch मधून Clear करा."
-                    activeTab == "Fav" -> "अजून Favorites जोडलेले नाहीत.\nचॅनेलवर OK लाँग-प्रेस करून ★ Fav जोडा."
-                    else -> "या कॅटेगरीत चॅनेल्स नाहीत."
+                    searchQuery.isNotBlank() -> "\"$searchQuery\" not found.\nClear Search to view all."
+                    activeTab == "Fav" -> "No Favorites yet.\nLong-press OK on a channel to add ★ Fav."
+                    else -> "No channels in this category."
                 }
                 setTextColor(Color.parseColor("#94A3B8"))
-                textSize = 13f
-                setPadding(dp(12), dp(24), dp(12), dp(24))
+                textSize = 12f
+                setPadding(dp(10), dp(20), dp(10), dp(20))
             })
             return
         }
@@ -568,9 +624,14 @@ private fun loadPlaylist(showGuideWhenReady: Boolean) {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = makeChannelSelector(isPlaying, isMovingThis, ch.isCustom)
-                setPadding(dp(10), dp(9), dp(10), dp(9))
+                setPadding(dp(8), dp(8), dp(8), dp(8))
                 isFocusable = true
                 isClickable = true
+                setOnFocusChangeListener { _, hasFocus ->
+                    if (hasFocus && movingChannelUrl == null) {
+                        schedulePreview(ch)
+                    }
+                }
                 setOnClickListener {
                     if (movingChannelUrl != null) {
                         finishChannelMove()
@@ -609,15 +670,15 @@ private fun loadPlaylist(showGuideWhenReady: Boolean) {
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(6) }
+                ).apply { bottomMargin = dp(5) }
             }
 
             val num = TextView(this).apply {
                 text = "%02d".format(idx + 1)
                 setTextColor(Color.parseColor("#93C5FD"))
-                textSize = 12f
+                textSize = 11f
                 typeface = Typeface.DEFAULT_BOLD
-                setPadding(0, 0, dp(10), 0)
+                setPadding(0, 0, dp(8), 0)
             }
             row.addView(num)
 
@@ -629,15 +690,15 @@ private fun loadPlaylist(showGuideWhenReady: Boolean) {
                     else -> ch.name
                 }
                 setTextColor(Color.WHITE)
-                textSize = 14f
+                textSize = 13f
                 typeface = Typeface.DEFAULT_BOLD
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             }
             val grpTv = TextView(this).apply {
-                text = if (isMovingThis) "↑ ↓ दाबून हलवा • OK दाबून सोडा" else ch.group.ifBlank { activeTab }
+                text = if (isMovingThis) "↑ ↓ to move • OK to save" else ch.group.ifBlank { activeTab }
                 setTextColor(Color.parseColor(if (isMovingThis) "#BFDBFE" else "#94A3B8"))
-                textSize = 11f
+                textSize = 10f
                 maxLines = 1
             }
             col.addView(nameTv)
@@ -647,8 +708,8 @@ private fun loadPlaylist(showGuideWhenReady: Boolean) {
             val star = TextView(this).apply {
                 text = if (isFav) "★" else "☆"
                 setTextColor(if (isFav) Color.parseColor("#FACC15") else Color.parseColor("#64748B"))
-                textSize = 16f
-                setPadding(dp(8), 0, dp(2), 0)
+                textSize = 15f
+                setPadding(dp(6), 0, dp(2), 0)
             }
             row.addView(star)
 
@@ -667,9 +728,9 @@ private fun loadPlaylist(showGuideWhenReady: Boolean) {
     private fun showChannelActionDialog(ch: ChannelItem) {
         val isFav = Prefs.getFavoriteUrls(this).contains(ch.url)
         val items = arrayOf(
-            "✥ Move Channel (टार्गेट येईपर्यंत वर/खाली हलवा)",
-            if (isFav) "☆ Favorites मधून काढा" else "★ Favorites मध्ये जोडा",
-            "⊞ कॅटेगरी Add / Remove (All मध्ये सेव्ह राहील)"
+            "✥ Move Channel (Up/Down to target)",
+            if (isFav) "☆ Remove from Favorites" else "★ Add to Favorites",
+            "⊞ Category Add / Remove (Saved in All)"
         )
         AlertDialog.Builder(this)
             .setTitle(ch.name)
@@ -677,7 +738,7 @@ private fun loadPlaylist(showGuideWhenReady: Boolean) {
                 when (which) {
                     0 -> {
                         if (searchQuery.isNotBlank()) {
-                            Toast.makeText(this, "Move करताना Search Clear करा", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(this, "Clear Search before moving channels", Toast.LENGTH_SHORT).show()
                         } else {
                             movingChannelUrl = ch.url
                             focusChannelUrl = ch.url
@@ -706,7 +767,7 @@ private fun loadPlaylist(showGuideWhenReady: Boolean) {
             (ch.tags.contains(cat) || added) && !removed
         }
         AlertDialog.Builder(this)
-            .setTitle("कॅटेगरी निवडा: ${ch.name}")
+            .setTitle("Select Categories: ${ch.name}")
             .setMultiChoiceItems(editableCats, checked) { _, which, isChecked ->
                 val cat = editableCats[which]
                 if (isChecked) {
@@ -718,7 +779,7 @@ private fun loadPlaylist(showGuideWhenReady: Boolean) {
             .setPositiveButton("Save") { _, _ ->
                 focusChannelUrl = ch.url
                 renderChannels()
-                Toast.makeText(this, "कॅटेगरी अपडेट झाली (All मध्ये सुरक्षित आहे)", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Categories updated (Saved in All)", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Close", null)
             .show()
@@ -749,7 +810,7 @@ private fun loadPlaylist(showGuideWhenReady: Boolean) {
         movingChannelUrl = null
         setChannelOrder(allChannels.map { it.url })
         focusChannelUrl = url
-        Toast.makeText(this, "चॅनेलची नवीन जागा सेव्ह झाली!", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Channel order saved!", Toast.LENGTH_SHORT).show()
         renderChannels()
     }
 
@@ -785,6 +846,7 @@ private fun loadPlaylist(showGuideWhenReady: Boolean) {
         handler.removeCallbacks(hideOsdRunnable)
         osdBar.visibility = View.GONE
         guideOverlay.visibility = View.VISIBLE
+        setMiniPreviewMode(true)
         renderCategories()
         renderChannels()
         chContainer.post {
@@ -799,6 +861,7 @@ private fun loadPlaylist(showGuideWhenReady: Boolean) {
     private fun closeGuide() {
         if (movingChannelUrl != null) finishChannelMove()
         guideOverlay.visibility = View.GONE
+        setMiniPreviewMode(false)
         if (osdBar.visibility == View.VISIBLE) {
             osdBar.post { btnAv.requestFocus() }
             resetOsdTimer()
@@ -892,12 +955,13 @@ private fun loadPlaylist(showGuideWhenReady: Boolean) {
 
             val osdVisible = osdBar.visibility == View.VISIBLE
             when (event.keyCode) {
+                // CH+ goes forward (3, 4, 5) | CH- goes back (5, 4, 3)
                 KeyEvent.KEYCODE_CHANNEL_UP -> {
-                    stepChannel(-1)
+                    stepChannel(+1)
                     return true
                 }
                 KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                    stepChannel(+1)
+                    stepChannel(-1)
                     return true
                 }
                 KeyEvent.KEYCODE_MENU -> {
@@ -930,11 +994,11 @@ private fun loadPlaylist(showGuideWhenReady: Boolean) {
                     return super.dispatchKeyEvent(event)
                 }
                 KeyEvent.KEYCODE_DPAD_UP -> {
-                    stepChannel(-1)
+                    stepChannel(+1)
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (!osdVisible) showOsd(focusFirstButton = true) else stepChannel(+1)
+                    if (!osdVisible) showOsd(focusFirstButton = true) else stepChannel(-1)
                     return true
                 }
             }
@@ -1080,7 +1144,6 @@ private fun loadPlaylist(showGuideWhenReady: Boolean) {
             addState(intArrayOf(), normal)
         }
     }
-    
 
     private fun makeSideAction(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
         text = label
